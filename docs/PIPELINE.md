@@ -145,7 +145,7 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 | `python -m src.audit` | test 격리, 실데이터 누수 검사(여러 기준월), 독립 손계산 대조(가격·Turnover·MAX·BETA_DG·EP·BM·ROE), 커버리지 |
 | `python -m src.compare runs <결과A> <결과B>` | 두 실행의 같은 모델 월별 IC 차이(같은 월, Newey-West) — 1단계 1A/1B/1C 비교 |
 | `python -m src.compare regime --split 2015-06` | 팩터별 IC를 가격제한폭 확대 전후로 비교 |
-| `src.analysis.fama_macbeth(feat, factors, interactions)` | 4단계 상호작용 회귀 |
+| `src.analysis.fama_macbeth(feat, factors, interactions)` | 사용하지 않음: 팀 논의 없이 추가된 4단계 분석 후보. 4단계 방법은 팀에서 결정 |
 | `data/external/standard/disclosure_scores.csv` | 2단계 공시 점수 -> DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 자동 계산 |
 
 검토 항목 전체와 결과: `docs/REVIEW_CHECKLIST.md`, 팀 논의 사항: `docs/TEAM_DISCUSSION.md`
