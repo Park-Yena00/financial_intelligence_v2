@@ -51,6 +51,7 @@ def reconcile(folder: str, raw_dir: str = "data/raw") -> tuple[dict, pd.DataFram
     common = [c for c in codes if c in dg_last.index and pd.notna(prof_last.get(c)) and pd.notna(dg_last.get(c))]
     mism = [c for c in common if str(prof_last[c]).strip() != str(dg_last[c]).strip()]
     rep["isin_compared"] = len(common)
+    rep["isin_not_compared_no_professor_isin"] = int(sum(1 for c in codes if pd.isna(prof_last.get(c))))
     rep["isin_mismatch"] = {c: [str(prof_last[c]), str(dg_last[c])] for c in mism}
 
     # 상장폐지일
