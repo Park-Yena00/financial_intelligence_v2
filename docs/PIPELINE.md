@@ -30,7 +30,7 @@ ECOS / FRED (macro_fetch.py)    ────────────────
 | `src/asof.py` | 공시일 기준 as-of 결합, 공시일 대체 규칙 | 완료 |
 | `src/factors/fundamental.py` | BM, EP, ROE (TTM, 평균자본) | 로직 완료, 실데이터 검증 필요 |
 | `src/factors/daily.py` | TURNOVER, MAX, BETA | 로직 완료, 실데이터 검증 필요 |
-| `src/factors/macro.py` | IR/FX/OIL 노출 | 로직 완료, 실데이터 검증 필요 |
+| `src/factors/macro.py` | IR/FX/OIL 노출 (A2 식, 단일 회귀 β) | 실데이터 검증 완료(2026-11-10) |
 | `src/preprocess.py` | 월별 winsorize/rank, 결측 플래그 | 완료 |
 | `src/folds.py` | 3-Fold, 1단계 학습창(1A/1B/1C) | 완료 |
 | `src/model.py` | Rank Average(부호 정렬), Ridge/GBRT/RF/MLP Pipeline | 완료 (하이퍼파라미터 초안) |
@@ -109,6 +109,20 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 | Rank Average 결측 | 중립값 0으로 채워 평균 | | |
 | Beta·거시 β의 Validation 중 월별 갱신 | 허용(직전 월까지 자료로 매월 재추정) | | |
 | 하이퍼파라미터·탐색 규칙 | model.DEFAULT_PARAMS | | |
+
+### 1단계 판정 규칙 (2026-11-10 기록)
+
+| 항목 | 규칙 | 상태 |
+|---|---|---|
+| Rank Average 하한선 | 3-Fold(2010~2021, 144개월) 통합 월평균 IC. 이 값 이하인 모델은 배제(점추정 기준) | 적용 |
+| Ridge 선형 기준선 | 같은 Ridge·같은 Target(Rank Target, 아래 ④와 일치)에서 Raw/Rank 표현을 바꿔 3-Fold 통합 월평균 IC가 높은 쪽. Return Target 결과는 참고 보고 | 적용 |
+| Rank 표현이 기준선에서 지면 | 이후 단계 중단, 진행 사항 보고 후 팀 결정 | 적용 |
+| ① 허용 하락폭 δ | 0.02 IC (주 판정). 0.015는 참고로만 보고 | 기록(미실행) |
+| ② 신뢰구간 | d_t = IC_1B,t − IC_1A,t, Newey-West lag 3, 단측 95% 하한 = 평균 − 1.645×SE. 하한 > −δ 이면 비열등. 하한 > 0 이면 우월(참고) | 기록(미실행) |
+| ③ 결측 월 | IC 미정의 월은 두 창 공통 월에서 제외 | 기록(미실행) |
+| ④ 대표 모델·조건 | Ridge·GBRT·MLP, Rank 표현·Rank Target 고정, 하이퍼파라미터 DEFAULT_PARAMS | 기록(미실행) |
+| ⑤ 판정 | 전부 통과 → 2015-07 확정 / 일부 통과 → 통과 모델군만 적용, 나머지는 1A 병행 보고 / 전부 실패 → 1A 유지, 2단계 재검토 | 기록(미실행) |
+| 범위 | 현재 1A·1B·1C는 단일 Fold(2017-12까지 1회 학습 → 2018~2021). walk-forward 전 예비 판정으로만 표기. 1C는 참고 | 기록(미실행) |
 
 ## 파서 작성 시 규칙 (표준 형식으로 바꿀 때 반드시 지킬 것)
 
