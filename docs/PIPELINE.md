@@ -1,0 +1,149 @@
+# 팩터 데이터 파이프라인
+
+원본 → 표준 형식 → as-of 결합 → base factor → Raw/Rank 표현 → fold별 학습 → 월별 IC
+
+```
+data/raw/ (교수님 CSV)          ─ load_data() ───────────────┐
+data/external/raw/ (DataGuide)  ─ [파서: 원본 수령 후 작성] ─┐ │
+ECOS / FRED (macro_fetch.py)    ────────────────────────────┤ │
+                                 data/external/standard/*.csv │
+                                    load_external() ─────────┤ │
+                                                             ▼ ▼
+                     build_feature_table(): 레지스트리의 builder 실행
+                        x_<factor>   변환 전 값 (t-1월 말까지 정보)
+                        f_raw_<f>    월별 winsorize
+                        f_rank_<f>   월별 횡단면 rank [-0.5, 0.5]
+                                    ▼
+                     split_fold() → make_model() (fold Train에서만 결측대체·표준화 적합)
+                                    ▼
+                     calculate_monthly_ic() / summarize_ic() / compare_ic()
+```
+
+## 모듈
+
+| 파일 | 역할 | 상태 |
+|---|---|---|
+| `src/schema.py` | 컬럼명, 외부자료 표준 형식 정의 | 완료 |
+| `src/config.py` | 정책 값 (DRAFT 표시 = 사전 확정 필요) | 초안 |
+| `src/factors/registry.py` | 팩터 등록·가설 부호·필요 자료 | 완료 |
+| `src/factors/price.py` | REV, MOM3/6/12-2/12-6, SIZE | 완료 (실데이터 즉시 실행 가능) |
+| `src/asof.py` | 공시일 기준 as-of 결합, 공시일 대체 규칙 | 완료 |
+| `src/factors/fundamental.py` | BM, EP, ROE (TTM, 평균자본) | 로직 완료, 실데이터 검증 필요 |
+| `src/factors/daily.py` | TURNOVER, MAX, BETA | 로직 완료, 실데이터 검증 필요 |
+| `src/factors/macro.py` | IR/FX/OIL 노출 | 로직 완료, 실데이터 검증 필요 |
+| `src/preprocess.py` | 월별 winsorize/rank, 결측 플래그 | 완료 |
+| `src/folds.py` | 3-Fold, 1단계 학습창(1A/1B/1C) | 완료 |
+| `src/model.py` | Rank Average(부호 정렬), Ridge/GBRT/RF/MLP Pipeline | 완료 (하이퍼파라미터 초안) |
+| `src/evaluation.py` | 월별 IC(사유 기록), 요약, Newey-West 비교 | 완료 |
+| `src/reports.py` | 커버리지, 매핑, 가공본 대조 | 완료 |
+| `src/ingest/standard.py` | 표준 파일 로드·검증·test 격리 | 완료 |
+| `src/ingest/dataguide.py` | 값/날짜/단위/코드 정리, wide 시트 파서 | **원본 확인 후 마무리** |
+| `src/ingest/macro_fetch.py` | ECOS/FRED 수집 | 완료 (ECOS 키·시리즈 코드 확인 필요) |
+| `src/synthetic.py` | 합성 데이터 (테스트·데모) | 완료 |
+
+## 실행 모드
+
+| 모드 | 명령 | 설명 |
+|---|---|---|
+| Validation | `python main.py --experiment 3fold` | 기본. 3-Fold 월별 IC, 모델 vs Rank Average 비교(NW) |
+| 1단계 학습창 | `--experiment window_1A / window_1B / window_1C` | 공통 Validation 2018~2021 |
+| Target 비교 | `--target return` / `--target rank` | Rank Target = 같은 월 학습 표본 내 순위. 평가는 항상 실제 수익률 IC |
+| 보조 팩터 | `--factors MAX,UP_LHR,DOWN_LHR,...` | 부록 A2 'MAX 두 변수 별도 비교'용 (기본 실행 제외) |
+| 최종평가 | `--final --confirm-test-access --train-start 2001-01` | train 전체 학습 → 2022~2025 예측·IC. 두 플래그가 모두 있어야 test를 연다 |
+
+## 외부자료 표준 형식 (`data/external/standard/`)
+
+파일이 없으면 해당 팩터는 자동으로 건너뛴다 (`[features] 건너뜀 BM: 외부자료 없음: fundamentals`).
+
+| 파일 | 필수 컬럼 | 비고 |
+|---|---|---|
+| `fundamentals.csv` | asset_id, fiscal_year, fiscal_quarter(1~4), period_end, item(`ni_parent`/`equity_parent`), value(**원**), available_at | 선택: is_cumulative, basis(consolidated/separate), source. available_at 비우면 대체 규칙 |
+| `daily.csv` | date, asset_id, ret(소수), volume(주) | 선택: shares, upper_hit, lower_hit, raw_ret |
+| `market_daily.csv` | date, mkt_ret(소수), rf_annual_pct(CD91 %) | |
+| `macro_monthly.csv` | date(YYYY-MM), cd91(%), usdkrw, wti | 월말 값 |
+
+## DataGuide 수집본으로 표준 파일 만들기 (2026-11 수집본 기준, 구현 완료)
+
+```bash
+# 공유용1, 공유용2 폴더(엑셀 원본)를 인자로 준다. 원본은 pickle 캐시(data/external/cache)로 한 번만 읽는다.
+python -m src.ingest.dataguide_build <공유용1 경로> <공유용2 경로>
+python main.py
+```
+
+| 원본 | 사용처 | 처리 |
+|---|---|---|
+| ClosingPrice, UpperLimit, LowerLimit | MAX, 일별 수익률 | 상한가 도달 = 종가 **==** 상한가 (재상장일처럼 상·하한가가 갱신 안 된 날 오판 방지), 상·하한가 0(거래정지) 제외 |
+| CumulativeVolume, SharesOutstanding | TURNOVER | Σ 거래량/상장주식수 (일별), 유효 거래일 = 종가 있음 & 거래량>0 |
+| CAPMBeta | BETA_DG | DataGuide 52주 로그베타. 월말 m 값 -> t=m+1. 부록 A2 BETA(CD 차감 초과수익률)와 산식이 달라 별도 팩터 |
+| NI + AvailableAtN | EP, ROE | 분기 단독(천원 -> 원). 값·발표일이 바뀌는 지점으로 회계기간을 나눠 3·6·9월 결산 기업도 처리. TTM = 연속 4분기 합 |
+| Equity + AvailableAtE | BM, ROE | 연간(결산) 자본. 발표일은 결산월 행의 값(=사업보고서 발표일) |
+| MarketCap | 대조용 | 교수님 시가총액과 대조 (target·SIZE는 교수님 자료 사용) |
+
+DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 값을 **발표 전부터** 보여 준다. 반드시 AvailableAt 발표일로 as-of 결합한다(파이프라인이 처리).
+
+## 자료 도착 후 할 일 (체크리스트)
+
+1. 원본을 `data/external/raw/`에 그대로 두고 해시 기록. 경영학우 명세표(`docs/DATA_SPEC_TEMPLATE.csv` 양식) 수령
+2. `src/ingest/dataguide.py`의 `read_dataguide_wide()`가 실제 파일 헤더와 맞는지 확인, `to_fundamentals_standard()`·`to_daily_standard()` 작성
+3. `save_standard()`로 표준 파일 저장 → `python main.py` 한 번 실행
+4. 결과 폴더의 `coverage_by_year.csv`로 팩터별 확보율 확인 (특히 2000~2014 재무, 공시일 대체 비율)
+5. `src/reports.reconcile()`로 경영학우 가공본과 대조, 불일치는 단위·시점·기준 중 원인 분류
+6. 실제 파일 일부 손검산 테스트를 `tests/`에 추가
+
+## 사전 확정 기록 (Validation 결과 확인 전에 채우고 이후 변경 금지)
+
+| 항목 | 초안 | 확정 값 | 확정일 |
+|---|---|---|---|
+| winsorize 분위 | 1% / 99% | | |
+| Rank 범위·결측 | [-0.5, 0.5], 결측 0 | | |
+| Raw 결측 대체 | fold Train 중앙값 | | |
+| 결측 지시변수 | 미사용 | | |
+| 공시일 대체 지연 | 분기 45일 / 연간 90일 | | |
+| 재무값 최대 경과 | 18개월 | | |
+| 자본 ≤ 0 | NaN | | |
+| 연결/별도 | 연결 우선 | | |
+| Beta 추정창 | 12개월, 최소 120일 | | |
+| 거시 민감도 추정창 | 60개월, 최소 36개월 | | |
+| MAX 근사 허용오차 | 0.5%p | | |
+| IC 최소 종목 수 | 30 | | |
+| Rank Average 결측 | 중립값 0으로 채워 평균 | | |
+| Beta·거시 β의 Validation 중 월별 갱신 | 허용(직전 월까지 자료로 매월 재추정) | | |
+| 하이퍼파라미터·탐색 규칙 | model.DEFAULT_PARAMS | | |
+
+## 파서 작성 시 규칙 (표준 형식으로 바꿀 때 반드시 지킬 것)
+
+- 금액은 **원** 단위 (천원·백만원이면 `scale_unit`). 자본 중앙값이 1억 미만이면 경고가 뜬다.
+- 수익률은 **소수** (5% = 0.05). |수익률|>1 비율이 0.1%를 넘으면 오류로 멈춘다. `rf_annual_pct`는 % (3.5).
+- `fiscal_quarter=4`는 **연간(사업보고서) 값**이며 flow 항목이면 `is_cumulative=True`.
+  단독분기로 줄 때는 1~3분기가 모두 있어야 누적·TTM 계산이 된다(빠지면 경고).
+- bool 컬럼(`is_cumulative`, `upper_hit`, `lower_hit`)은 TRUE/FALSE·1/0 모두 가능. 비어 있으면 각각 True / False로 본다.
+- 2011년 이전(K-GAAP) 개별재무제표는 '지배주주' 구분이 없다 → `ni_parent`에는 당기순이익, `equity_parent`에는 자본총계를 넣고 `basis=separate`.
+- `available_at`은 그 값이 **처음 공개된 날**. DataGuide 공시일(잠정, FP50000500)을 쓰면, 잠정치와 확정치가 다를 때 값에는 확정치가 들어갈 수 있음을 한계로 기록.
+
+## 점검·분석 도구 (2026-11-09 추가)
+
+| 명령 | 내용 |
+|---|---|
+| `python -m src.audit` | test 격리, 실데이터 누수 검사(여러 기준월), 독립 손계산 대조(가격·Turnover·MAX·BETA_DG·EP·BM·ROE), 커버리지 |
+| `python -m src.compare runs <결과A> <결과B>` | 두 실행의 같은 모델 월별 IC 차이(같은 월, Newey-West) — 1단계 1A/1B/1C 비교 |
+| `python -m src.compare regime --split 2015-06` | 팩터별 IC를 가격제한폭 확대 전후로 비교 |
+| `src.analysis.fama_macbeth(feat, factors, interactions)` | 4단계 상호작용 회귀 |
+| `data/external/standard/disclosure_scores.csv` | 2단계 공시 점수 -> DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 자동 계산 |
+
+검토 항목 전체와 결과: `docs/REVIEW_CHECKLIST.md`, 팀 논의 사항: `docs/TEAM_DISCUSSION.md`
+
+## 2026-11-08 실데이터 점검 결과 (요약)
+
+- 교수님 자료 체크섬 OK. DataGuide 월말 종가는 교수님 종가와 99.9% 일치, 주식수·시가총액 97.7% 일치
+- 팩터 값을 원자료에서 손으로 다시 계산해 5개 종목·월에서 12개 팩터 모두 일치 확인
+- 자본(Equity)이 '연결 지배' 기준으로만 추출되어 연결재무제표가 없는 기업은 자본이 비어 BM 68%, ROE 62% 커버리지 -> **주재무제표(M) 기준 재추출 필요**
+- 2000~2004 발표일 결측 비율 높음(순이익 29%) -> 보수적 대체 규칙 적용 중
+- Return Target 은 월 수익률 최대 +896% 같은 극단값에 Ridge 계수가 끌려가 Raw+Ridge 성능이 낮음. Rank Target 으로 학습하면 개선(사전 등록된 비교 항목)
+- CD금리·KOSPI 일별·환율·유가 자료가 없어 BETA(부록 A2 정의)와 거시 노출 3개는 미계산
+
+## 알려진 한계
+
+- DataGuide 재무값이 정정 반영된 최신값이면 시점 재현이 불완전하다. 파이프라인은 레코드별 available_at만 믿고, 같은 기간 여러 공시본이 있으면 최초본만 쓴다.
+- 2011년 K-IFRS 도입으로 연결/별도 기준이 바뀐다. `consolidated_first`는 기간별로 기준이 섞일 수 있으므로 커버리지 리포트와 함께 확인한다.
+- 거시 노출은 월내 공통 ΔX × β 이므로 Rank 표현은 β 순위(ΔX<0이면 역순)와 같다.
+- 개발 환경 확인: Python 3.13 / pandas 3.0에서 테스트 통과. 팀 공통 환경(Python 3.11, pandas 2.2)에서도 한 번 실행해 확인할 것.
