@@ -131,7 +131,7 @@ src/
   folds.py                  3-Fold, 1단계 학습창 실험(1A/1B/1C)
   model.py evaluation.py    Rank Average·Ridge·GBRT·RF·MLP / 월별 IC·NW 비교
   reports.py                커버리지·매핑·가공본 대조
-  ingest/                   standard(표준 로드) · dataguide(원본 파서) · macro_fetch(ECOS/FRED)
+  ingest/                   standard(표준 로드) · dataguide(원본 파서) · macro_csv(팀 수집 거시 CSV) · macro_fetch(ECOS/FRED)
   synthetic.py              합성 데이터 (테스트·데모)
 main.py                     실행 진입점
 tests/                      합성 데이터 단위 테스트 + 전 팩터 누수 검사
@@ -147,6 +147,10 @@ python main.py --experiment window_1B                  # 1단계: 2015-07~ 학�
 python main.py --models rank_average,ridge,gbrt --representations raw,rank
 python main.py --target rank                           # Rank Target 학습
 python -m src.ingest.dataguide_build <공유용1> <공유용2>  # DataGuide 원본 -> 표준 파일
+python -m src.ingest.macro_csv --rate <금리.csv> --wti <유가.csv> --fx <환율.csv>  # 거시 월말 CSV -> macro_monthly.csv
+python -m src.reconcile_ids <공유용3>                   # 식별자·상장폐지 대조(점검용)
+python -m src.audit                                    # 누수·손계산·Test 격리 점검
+python -m src.noninferiority --a <1A 결과> --b <1B 결과>  # 1단계 비열등성 판정
 # 최종평가 단계에서만 (Test 개봉): train 전체 학습 -> 2022~2025 예측·IC
 python main.py --final --confirm-test-access --train-start 2001-01
 ```
