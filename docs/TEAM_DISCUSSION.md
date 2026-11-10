@@ -9,7 +9,7 @@
 | 3 | DRAFT 정책 확정 | winsorize 1/99, Rank [-0.5,0.5], 공시일 대체(분기+45일·연간 결산+90일 월말), 재무값 최대 18개월, 자본≤0 NaN, 공시 위험 12개월 창 등 | `docs/PIPELINE.md` 기록표 확정 |
 | 4 | 하이퍼파라미터 탐색 | 지금은 기본값만. Inner Validation 미구현 | 탐색 범위·Inner 기간·선택 규칙 (보고서 3절) |
 | 5 | 1단계 해석 | 같은 Validation(2018~2021)에서 1A(2001~)·1B(2015.7~) 차이 유의하지 않음. 1A가 1C(2015.6 이전만)보다 유의하게 높음 -> '최근 자료 포함'이 도움. 2015-06 이후 모멘텀(12-2 IC 0.049 -> -0.028)·MAX·EP 예측력 약화 | 보고서 서술 방향, 추가 강건성(다른 Validation 길이) |
-| 6 | Beta 원천 | 부록 A2 Beta(일별 CD 차감 초과수익률)에 필요한 KOSPI 일별·CD91 없음 -> DataGuide 52주 로그베타를 BETA_DG로 대체 | 대체 유지 또는 자료 확보 후 A2대로 계산 |
+| 6 | Beta 원천 | 부록 A2 Beta(일별 CD 차감 초과수익률)에 필요한 KOSPI 일별·CD91 없음 -> DataGuide 52주 로그베타를 BETA_DG로 대체 | **확정: BETA_DG 그대로 사용(교수님 확인, 2026-11-10)** |
 | 7 | Test 개봉 | `--final --confirm-test-access`로만 열림. 이번 점검에서 열지 않음 | 실행 담당·시점, 동결할 설정 목록 |
 | 8 | 팀 환경 | 개발·점검은 Python 3.13 / pandas 3.0. 팀 공통 3.11 / 2.2 미확인 | 팀원 1명 실행 확인 |
 | 9 | 2단계 연결부 | `disclosure_scores.csv`(asset_id, available_at=접수일, score_name, value) 형식과 '최근 12개월 최댓값' 집계로 DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 팩터가 자동 계산되도록 구현 | 집계 방식(최댓값·합·최근값), 시작월(2015-07), OpenDART 수집 담당 |

@@ -40,7 +40,7 @@ for spec in [
                description="하한가 도달일/유효거래일 (t-1월). 부호는 MAX=Up-Down 의 음(-) 가설에서 유도"),
     FactorSpec("BETA", +1, "beta", ("daily", "market_daily"), description="CAPM Beta (일별, t-1월 말까지)"),
     FactorSpec("BETA_DG", +1, "beta_dg", ("beta_monthly",),
-               description="DataGuide 52주 로그베타 (월말 m -> t=m+1). 부록 A2 BETA의 대체 원천"),
+               description="DataGuide 52주 로그베타 그대로 사용 (월말 m -> t=m+1). 본 연구 Beta 팩터(교수님 확인)"),
     FactorSpec("IR_EXP", -1, "macro", ("macro",), group="macro", description="ΔCD91_{t-1} × β"),
     FactorSpec("FX_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnFX_{t-1} × β"),
     FactorSpec("OIL_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnWTI_{t-1} × β"),

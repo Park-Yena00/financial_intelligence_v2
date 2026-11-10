@@ -74,7 +74,7 @@ python main.py
 |---|---|---|
 | ClosingPrice, UpperLimit, LowerLimit | MAX, 일별 수익률 | 상한가 도달 = 종가 **==** 상한가 (재상장일처럼 상·하한가가 갱신 안 된 날 오판 방지), 상·하한가 0(거래정지) 제외 |
 | CumulativeVolume, SharesOutstanding | TURNOVER | Σ 거래량/상장주식수 (일별), 유효 거래일 = 종가 있음 & 거래량>0 |
-| CAPMBeta | BETA_DG | DataGuide 52주 로그베타. 월말 m 값 -> t=m+1. 부록 A2 BETA(CD 차감 초과수익률)와 산식이 달라 별도 팩터 |
+| CAPMBeta | BETA_DG | **본 연구의 Beta 팩터로 확정(2026-11-10)**. DataGuide 52주 로그베타를 가공 없이 그대로 사용, 월말 m 값 -> t=m+1. 교수님 확인: A2 정의와 세부 산식 차이는 매우 세밀한 수준이라 사용 무방. 부록 A2 BETA(직접 계산)는 KOSPI 일별 자료가 없어 자동 제외 |
 | NI + AvailableAtN | EP, ROE | 분기 단독(천원 -> 원). 값·발표일이 바뀌는 지점으로 회계기간을 나눠 3·6·9월 결산 기업도 처리. TTM = 연속 4분기 합 |
 | Equity + AvailableAtE | BM, ROE | 연간(결산) 자본. 발표일은 결산월 행의 값(=사업보고서 발표일) |
 | MarketCap | 대조용 | 교수님 시가총액과 대조 (target·SIZE는 교수님 자료 사용) |
@@ -139,7 +139,8 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 - 자본(Equity)이 '연결 지배' 기준으로만 추출되어 연결재무제표가 없는 기업은 자본이 비어 BM 68%, ROE 62% 커버리지 -> **주재무제표(M) 기준 재추출 필요**
 - 2000~2004 발표일 결측 비율 높음(순이익 29%) -> 보수적 대체 규칙 적용 중
 - Return Target 은 월 수익률 최대 +896% 같은 극단값에 Ridge 계수가 끌려가 Raw+Ridge 성능이 낮음. Rank Target 으로 학습하면 개선(사전 등록된 비교 항목)
-- CD금리·KOSPI 일별·환율·유가 자료가 없어 BETA(부록 A2 정의)와 거시 노출 3개는 미계산
+- Beta: DataGuide 52주 로그베타(BETA_DG)를 그대로 사용(교수님 확인, 2026-11-10). KOSPI 일별이 없어 A2 직접 계산 BETA는 제외
+- 거시 노출 3개: 팀 수집 월말 CSV(CD91·원/달러·WTI, 2001-01~)로 계산(`src.ingest.macro_csv`)
 
 ## 알려진 한계
 

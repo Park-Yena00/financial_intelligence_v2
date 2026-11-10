@@ -41,8 +41,11 @@ EVENT_THRESHOLD = 0.03          # 기준가/직전종가 괴리가 이보다 크
 # ---------------------------------------------------------------------------
 # 1. 원본 읽기
 # ---------------------------------------------------------------------------
-def read_dataguide_sheet(path: str | Path, sheet: str | None = None) -> tuple[dict, pd.DataFrame]:
-    """DataGuide 엑셀 1개 -> (메타, wide DataFrame[index=날짜, columns='A'+6자리])."""
+def read_dataguide_sheet(path: str | Path, sheet: str | None = None, numeric: bool = True) -> tuple[dict, pd.DataFrame]:
+    """DataGuide 엑셀 1개 -> (메타, wide DataFrame[index=날짜, columns='A'+6자리]).
+
+    numeric=False: 값 변환 없이 원값 유지(ISIN·상장폐지일 같은 식별자 파일용).
+    """
     import openpyxl
 
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -78,7 +81,8 @@ def read_dataguide_sheet(path: str | Path, sheet: str | None = None) -> tuple[di
         raise ValueError(f"{path}: 같은 코드 열이 중복됩니다 (집계주기만 다른 열이 섞인 시트일 수 있음).")
     idx = pd.to_datetime([b[0] for b in body])
     vals = pd.DataFrame([[b[1 + i] for i in keep] for b in body], index=idx, columns=codes)
-    vals = vals.apply(pd.to_numeric, errors="coerce")
+    if numeric:
+        vals = vals.apply(pd.to_numeric, errors="coerce")
     meta = {k: [v for i, v in enumerate(meta[k]) if i in keep] if k in LABELS else meta[k] for k in meta}
     meta["sheet"] = ws.title
     return meta, vals

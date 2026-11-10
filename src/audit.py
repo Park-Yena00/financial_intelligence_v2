@@ -64,8 +64,14 @@ def perturb_after(panel: pd.DataFrame, ext: ExternalData, T: str, seed: int = 0)
         dm = pd.to_datetime(dd["available_at"]) >= cut
         dd.loc[dm, "value"] = rng.integers(0, 5, dm.sum()).astype(float) + 10
         extra["disclosure"] = dd
+    macro = ext.macro
+    if macro is not None:
+        macro = macro.copy()
+        mf = macro["date"].astype(str).str[:7] >= T
+        for c in ("cd91", "usdkrw", "wti"):
+            macro.loc[mf, c] = macro.loc[mf, c] * rng.uniform(0.5, 2.0, mf.sum())
     pert = ExternalData(fundamentals=out.get("fundamentals"), daily=out.get("daily"),
-                        market_daily=ext.market_daily, macro=ext.macro, extra=extra)
+                        market_daily=ext.market_daily, macro=macro, extra=extra)
     base = ExternalData(fundamentals=(impute_available_at(ext.fundamentals, DEFAULT_CONFIG)
                                       .drop(columns="available_imputed") if ext.fundamentals is not None else None),
                         daily=ext.daily, market_daily=ext.market_daily, macro=ext.macro, extra=dict(ext.extra))
@@ -216,6 +222,43 @@ def hand_check_fundamentals(feat, mc_raw: pd.DataFrame, cache_dir: str, n: int =
     return pd.DataFrame(out)
 
 
+def hand_check_macro(feat, panel, macro, n: int = 40, seed: int = 2) -> pd.DataFrame:
+    """거시 노출 독립 재계산: 원본 월말 수준에서 변화량을 다시 만들고, 종목별 과거 창으로 np.polyfit 기울기.
+
+    X_Exp_{i,t} = ΔX_{t-1} × β_{i,t-1},  β_{i,t-1} = 월 t-60..t-1(창 안에서 r·ΔX 모두 관측) 단순회귀 기울기.
+    """
+    w, k = DEFAULT_CONFIG.macro_beta_window_months, DEFAULT_CONFIG.macro_beta_min_months
+    lv = macro.copy()
+    lv["date"] = lv["date"].astype(str).str[:7]
+    lv = lv.set_index("date").sort_index()
+    dx = {"IR_EXP": lv["cd91"].astype(float).diff(),
+          "FX_EXP": np.log(lv["usdkrw"].astype(float)).diff(),
+          "OIL_EXP": np.log(lv["wti"].astype(float)).diff()}
+    ret = panel.pivot(index=DATE, columns=ASSET, values=TARGET)
+    months = list(ret.index)
+    rng = np.random.default_rng(seed)
+    cand = feat[feat[DATE] >= "2006-01"].dropna(subset=[BASE_PREFIX + "IR_EXP"])
+    sample = cand.iloc[rng.choice(len(cand), size=min(n, len(cand)), replace=False)]
+    rows = []
+    for _, r in sample.iterrows():
+        t, a = r[DATE], r[ASSET]
+        i = months.index(t)
+        win = months[max(0, i - w):i]                       # t-60 .. t-1
+        for f, x in dx.items():
+            xs = x.reindex(win).values
+            ys = ret.loc[win, a].values
+            ok = ~np.isnan(xs) & ~np.isnan(ys)
+            exp = np.nan
+            if ok.sum() >= k:
+                beta = np.polyfit(xs[ok], ys[ok], 1)[0]
+                exp = beta * x.get(months[i - 1], np.nan)
+            got = r[BASE_PREFIX + f]
+            rows.append({"date": t, "asset_id": a, "factor": f, "expected": exp, "pipeline": got,
+                         "match": bool(np.isclose(exp, got, rtol=1e-6, atol=1e-10)
+                                       or (np.isnan(exp) and np.isnan(got)))})
+    return pd.DataFrame(rows)
+
+
 def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_dir="data/external/cache",
               cut_months=("2005-06", "2012-03", "2018-12"), n_hand=40, out_root="outputs") -> dict:
     panel = load_data(raw_dir)
@@ -234,6 +277,8 @@ def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_d
         iso["fund_max_available"] = str(pd.to_datetime(ext.fundamentals["available_at"]).max().date())
     if "beta_monthly" in ext.extra:
         iso["beta_max_month"] = str(ext.extra["beta_monthly"]["date"].max())
+    if ext.macro is not None:
+        iso["macro_max_month"] = str(ext.macro["date"].max())
     iso["ok"] = (not iso["has_test_rows"]) and all(
         str(v)[:7] < TEST_START for k, v in iso.items() if k.endswith(("date", "available", "month")))
     rep["test_isolation"] = iso
@@ -247,6 +292,8 @@ def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_d
     mc_raw = pd.concat([pd.read_csv(Path(raw_dir) / f"{p}__raw_month_end_market_cap.csv", dtype={"month": str})
                         .set_index("month") for p in ("warmup_2000", "train_2001_2021")])
     hc = pd.concat([hc, hand_check_fundamentals(feat, mc_raw, cache_dir, n=n_hand)], ignore_index=True)
+    if ext.macro is not None and any(f in factors for f in ("IR_EXP", "FX_EXP", "OIL_EXP")):
+        hc = pd.concat([hc, hand_check_macro(feat, panel, ext.macro, n=n_hand)], ignore_index=True)
     rep["hand_check"] = {"n_checks": int(len(hc)), "n_mismatch": int((~hc["match"]).sum()),
                          "by_factor": hc.groupby("factor")["match"].agg(["count", "sum"]).to_dict("index")}
 

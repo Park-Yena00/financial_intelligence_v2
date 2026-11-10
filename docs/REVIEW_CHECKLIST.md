@@ -40,7 +40,7 @@
 | C8 | ROE | NI_TTM / [(Equity_q + Equity_{q-4})/2] | 독립 재계산 || ⚠️ 분기 자본이 없어 연간 자본 (E_FY + E_FY-1)/2 로 계산 — 보고서 정의와 차이 |
 | C9 | Turnover | Σ_{d∈t-1} 거래량_d / 상장주식수_d | 손계산 || ✅ 일별 상장주식수 사용(근사 아님) |
 | C10 | MAX | UpLHR − DownLHR (종가 기준 상·하한가 도달일 / 유효거래일), 두 변수 별도 비교 | 손계산, aux 팩터 || ✅ 상·하한가 원자료로 정확 판정, UP_LHR/DOWN_LHR 보조 |
-| C11 | CAPM Beta | Cov(R_i−R_f, R_m−R_f)/Var(R_m−R_f), R_f = CD91 | 원천 확인 || ⚠️ KOSPI·CD 자료 없음 -> DataGuide 52주 로그베타(BETA_DG)로 대체 |
+| C11 | CAPM Beta | Cov(R_i−R_f, R_m−R_f)/Var(R_m−R_f), R_f = CD91 | 원천 확인 || ✅ DataGuide 52주 로그베타(BETA_DG)를 그대로 사용하기로 확정(교수님 확인: 세부 산식 차이는 무방, 2026-11-10) |
 | C12 | 거시 노출 | ΔX_{t-1} × β_{i,t-1} | 원천 확인 || ❌ 금리·환율·유가 자료 없음, 미계산 |
 | C13 | 가설 부호(A1)가 레지스트리와 일치 | `factor_registry.csv` || ✅ |
 
