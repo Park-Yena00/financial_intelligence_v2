@@ -197,14 +197,18 @@ def hand_check_fundamentals(feat, mc_raw: pd.DataFrame, cache_dir: str, n: int =
         exp = {}
         # 순이익: 분기 단독값, TTM = 연속 4분기 합
         qv, qa = NI[A].groupby(q_idx).last(), AN[A].groupby(q_idx).last()
-        usable_q = [q for q in qv.index if pd.notna(qv.get(q)) and _usable(avail_of(qa.get(q), q)) <= t]
+        # TTM 레코드는 연속 4분기가 모두 있을 때만 생기고, 4개 발표일 중 가장 늦은 날에 공개된다.
+        # 쓸 수 있는 TTM 중 회계기간이 가장 최근인 것을 쓴다(최근 분기가 비면 이전 TTM으로 거슬러 감).
         ttm = np.nan
-        if usable_q:
-            q = max(usable_q)
+        for q in sorted((q for q in qv.index if pd.notna(qv.get(q))), reverse=True):
             four = [q - k for k in range(4)]
-            if all(pd.notna(qv.get(x)) for x in four) and (t - q.asfreq("M", "end")).n <= max_age:
-                ttm = sum(qv[x] for x in four) * 1e3
-                exp["EP"] = ttm / mc
+            if not all(pd.notna(qv.get(x)) for x in four):
+                continue
+            if _usable(max(avail_of(qa.get(x), x) for x in four)) <= t:
+                if (t - q.asfreq("M", "end")).n <= max_age:
+                    ttm = sum(qv[x] for x in four) * 1e3
+                    exp["EP"] = ttm / mc
+                break
         # 자본
         if quarterly:
             ev = EQ[A].groupby(q_idx).last()
