@@ -42,5 +42,8 @@ def build_price_factors(panel: pd.DataFrame, external=None, config=None) -> pd.D
     out["MOM6"] = compound_return(panel, 6, 1)         # t-6 ~ t-1
     out["MOM12_2"] = compound_return(panel, 12, 2)     # t-12 ~ t-2 (11개월)
     out["MOM12_6"] = compound_return(panel, 12, 7)     # t-12 ~ t-7 (6개월)
+    # 진단용(aux): 직전 월(t-1)을 뺀 단기 모멘텀. 확정 팩터(MOM3·MOM6)를 대체하지 않는다.
+    out["MOM3_S"] = compound_return(panel, 3, 2)       # t-3 ~ t-2
+    out["MOM6_S"] = compound_return(panel, 6, 2)       # t-6 ~ t-2
     out["SIZE"] = np.log(mcap_lag.where(mcap_lag > 0))  # ln(MC_{t-1}), 원 단위
     return out

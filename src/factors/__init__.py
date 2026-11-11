@@ -28,6 +28,9 @@ for spec in [
     FactorSpec("MOM6", +1, "price", description="6개월 모멘텀 t-6~t-1"),
     FactorSpec("MOM12_2", +1, "price", description="12-2 모멘텀 t-12~t-2"),
     FactorSpec("MOM12_6", +1, "price", description="12-6 모멘텀 t-12~t-7"),
+    # 진단용 비교(기본 실행 제외): 직전 월을 뺀 단기 모멘텀 (11/11 탐색적 분석)
+    FactorSpec("MOM3_S", +1, "price", group="aux", description="3개월 모멘텀 t-3~t-2 (직전 월 제외, 진단용)"),
+    FactorSpec("MOM6_S", +1, "price", group="aux", description="6개월 모멘텀 t-6~t-2 (직전 월 제외, 진단용)"),
     FactorSpec("SIZE", -1, "price", description="ln(MC_{t-1})"),
     FactorSpec("BM", +1, "fundamental", _F, description="지배자본 / MC_{t-1}"),
     FactorSpec("EP", +1, "fundamental", _F, description="TTM 지배순이익 / MC_{t-1}"),
