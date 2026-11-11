@@ -16,7 +16,10 @@
   CumulativeVolume 일별 거래량(주) / SharesOutstanding 일별 상장주식수(보통주)
   MarketCap 월말 시가총액(백만원) / CAPMBeta 월말 52주 로그베타(DataGuide 산출)
   NI 당기순이익(지배, 천원, 분기 단독, 달력월 -> 그 월이 속한 분기 값)
-  Equity 자본총계(지배, 천원, 결산=연간, 달력월 -> 그 월이 속한 회계연도 말 값)
+  EquityAll 자본총계(지배, 천원, 주재무제표 M000903003, 집계주기 3=분기 말 잔액, 달력월 -> 그 월이 속한 분기 말 값)
+           2026-11-11 재추출본. 있으면 우선 사용한다.
+  Equity   자본총계(지배, 천원, 연결 6000903003, 결산=연간). EquityAll이 없을 때만 사용(11/10 이전 결과 재현용).
+           연결재무제표가 없는 기업은 비어 있어 B/M 69%, ROE 62%만 계산됐다.
   AvailableAtN / AvailableAtE  위 값의 발표일(YYYYMMDD, 달력월 -> 그 월이 속한 분기의 발표일)
 
 일별 수정 수익률 (Beta 등 일별 계산용, 교수님 월별 target 과는 별개)
@@ -280,11 +283,45 @@ def fiscal_year_end_months(equity: pd.DataFrame) -> dict:
     return out
 
 
-def fundamentals_standard(ni, avail_n, equity, avail_e) -> tuple[pd.DataFrame, dict]:
-    fy = fiscal_year_end_months(equity)
+def fiscal_year_end_from_lag(values: pd.DataFrame, avail: pd.DataFrame, min_margin_days: float = 10.0) -> dict:
+    """분기 자료의 '회계기간 말 -> 발표일' 간격으로 결산월을 추정한다.
+
+    법정 제출 기한이 사업보고서(연간) 90일, 분기·반기보고서 45일이므로, 종목별로 분기 말 달(월)마다
+    간격 중앙값을 구해 가장 긴 달을 결산월로 본다. 1위와 2위 차이가 min_margin_days 미만이면 추정하지 않는다
+    (호출 측에서 12월로 간주). 결산월을 바꾼 기업(예: 2013년 3월 -> 12월)은 기간 전체의 대표값 하나만 나온다.
+    """
+    rec, _ = _quarter_frame(values, avail, "_fy", 1.0, annual=False)
+    back = dict(zip(strip_code(list(values.columns)), values.columns))     # asset_id -> 원래 열 이름
+    rec["asset_id"] = rec["asset_id"].map(back)
+    pe = pd.to_datetime(rec["period_end"])
+    lag = (pd.to_datetime(rec["available_at"]) - pe).dt.days
+    d = pd.DataFrame({"code": rec["asset_id"], "m": pe.dt.month, "lag": lag})
+    d = d[(d["lag"] > 0) & (d["lag"] < 200)]
+    med = d.groupby(["code", "m"])["lag"].median().unstack()
+    out = {}
+    for code, r in med.iterrows():
+        r = r.dropna().sort_values(ascending=False)
+        if len(r) >= 2 and r.iloc[0] - r.iloc[1] >= min_margin_days:
+            out[code] = int(r.index[0])
+    return out
+
+
+def fundamentals_standard(ni, avail_n, equity, avail_e, equity_annual: bool = True) -> tuple[pd.DataFrame, dict]:
+    """equity_annual=True: 결산 자본(Equity, 연결). False: 분기 자본(EquityAll, 주재무제표)."""
+    if equity_annual:
+        fy = fiscal_year_end_months(equity)
+        fy_source = "equity_value_change"
+    else:
+        fy = fiscal_year_end_from_lag(equity, avail_e)
+        fy_source = "report_lag(AvailableAtE)"
     n, sn = _quarter_frame(ni, avail_n, "ni_parent", 1e3, annual=False, fy_end_month=fy)
-    e, se = _quarter_frame(equity, avail_e, "equity_parent", 1e3, annual=True)
-    stats = {"ni_parent": sn, "equity_parent": se,
+    e, se = _quarter_frame(equity, avail_e, "equity_parent", 1e3, annual=equity_annual, fy_end_month=fy)
+    e["is_cumulative"] = True            # 잔액(stock)이라 누적 여부와 무관. 연간·분기 모두 그 시점 값
+    basis = "consolidated" if equity_annual else "primary"
+    n["basis"] = "primary"               # NI는 주재무제표(M000908004)
+    e["basis"] = basis
+    stats = {"ni_parent": sn, "equity_parent": se, "equity_periodicity": "annual" if equity_annual else "quarterly",
+             "fiscal_year_end_source": fy_source,
              "fiscal_year_end_month_counts": pd.Series(fy).value_counts().sort_index().to_dict()}
     return pd.concat([n, e], ignore_index=True), stats
 
@@ -294,7 +331,8 @@ def fundamentals_standard(ni, avail_n, equity, avail_e) -> tuple[pd.DataFrame, d
 # ---------------------------------------------------------------------------
 FILES = {"close": "ClosingPrice", "upper": "UpperLimit", "lower": "LowerLimit", "volume": "CumulativeVolume",
          "shares": "SharesOutstanding", "mcap": "MarketCap", "beta": "CAPMBeta", "ni": "NI",
-         "equity": "Equity", "avail_n": "AvailableAtN", "avail_e": "AvailableAtE"}
+         "equity": ("EquityAll", "Equity"), "avail_n": "AvailableAtN", "avail_e": "AvailableAtE"}
+# 값이 튜플이면 앞쪽 파일을 우선 사용한다 (EquityAll = 주재무제표 분기 자본, 2026-11-11 재추출본)
 
 
 def load_all(src_dirs, cache_dir: str | Path | None = None, verbose: bool = True) -> dict[str, pd.DataFrame]:
@@ -302,27 +340,34 @@ def load_all(src_dirs, cache_dir: str | Path | None = None, verbose: bool = True
     cache = Path(cache_dir) if cache_dir else None
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
-    out, hashes = {}, {}
-    for key, stem in FILES.items():
-        path = next((Path(d) / f"{stem}.xlsx" for d in src_dirs if (Path(d) / f"{stem}.xlsx").exists()), None)
+    out, hashes, metas = {}, {}, {}
+    for key, stems in FILES.items():
+        stems = stems if isinstance(stems, tuple) else (stems,)
+        path = next((Path(d) / f"{st}.xlsx" for st in stems for d in src_dirs if (Path(d) / f"{st}.xlsx").exists()), None)
         if path is None:
-            raise FileNotFoundError(f"{stem}.xlsx 를 {src_dirs} 에서 찾지 못했습니다.")
+            raise FileNotFoundError(f"{' 또는 '.join(s + '.xlsx' for s in stems)} 를 {src_dirs} 에서 찾지 못했습니다.")
+        stem = path.stem
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         hashes[stem] = digest
         cp = cache / f"{stem}.pkl" if cache else None
         hp = cache / f"{stem}.sha256" if cache else None
+        mp = cache / f"{stem}.meta.json" if cache else None
         # 캐시는 원본 해시가 같을 때만 쓴다 (원본을 새로 받았는데 옛 캐시를 읽는 사고 방지)
-        if cp is not None and cp.exists() and hp.exists() and hp.read_text().strip() == digest:
+        if cp is not None and cp.exists() and hp.exists() and mp.exists() and hp.read_text().strip() == digest:
             out[key] = pd.read_pickle(cp)
+            metas[key] = json.loads(mp.read_text())
             continue
         meta, v = read_dataguide_sheet(path)
+        m = {"file": path.name, "아이템코드": str(meta["아이템코드"][0]), "아이템명": str(meta["아이템명"][0]),
+             "집계주기": sorted({str(x) for x in meta["집계주기"]}), "유형": sorted({str(x) for x in meta.get("유형", [])})}
         if verbose:
-            print(f"[dataguide] {stem}: {v.shape}, 시트 {meta['sheet']}, 아이템 {meta['아이템명'][0]}, "
-                  f"집계주기 {meta['집계주기'][0]}")
+            print(f"[dataguide] {stem}: {v.shape}, 시트 {meta['sheet']}, 아이템 {m['아이템명']}, 집계주기 {m['집계주기']}")
         if cp is not None:
             v.to_pickle(cp)
             hp.write_text(digest)
+            mp.write_text(json.dumps(m, ensure_ascii=False))
         out[key] = v
+        metas[key] = m
     codes = out["close"].columns
     for k, v in out.items():
         if not v.columns.equals(codes):
@@ -331,6 +376,7 @@ def load_all(src_dirs, cache_dir: str | Path | None = None, verbose: bool = True
                 warnings.warn(f"{FILES[k]}: 종가 파일에 없는 코드 {len(extra)}개는 버립니다 (예: {extra[:5]})")
             out[k] = v.reindex(columns=codes)
     out["_source_sha256"] = hashes
+    out["_meta"] = metas
     return out
 
 
@@ -341,10 +387,11 @@ def build(src_dirs, out_root: str | Path = "data", cache_dir: str | Path | None 
 
     d = load_all(src_dirs, cache_dir, verbose)
     source_hashes = d.pop("_source_sha256")
+    metas = d.pop("_meta")
     out_root = Path(out_root)
     ret_d, event = adjusted_daily_return(d["close"], d["upper"], d["lower"], shares=d["shares"])
     up, down = limit_hits(d["close"], d["upper"], d["lower"])
-    report = {"source_sha256": source_hashes,
+    report = {"source_sha256": source_hashes, "source_items": metas,
               "n_assets": int(d["close"].shape[1]), "n_days": int(d["close"].shape[0]),
               "event_days": int(event.sum().sum())}
 
@@ -367,7 +414,14 @@ def build(src_dirs, out_root: str | Path = "data", cache_dir: str | Path | None 
     std = out_root / "external" / "standard"
     save_standard(long[["date", "asset_id", "ret", "volume", "shares", "upper_hit", "lower_hit"]], "daily", std)
 
-    fund, fstats = fundamentals_standard(d["ni"], d["avail_n"], d["equity"], d["avail_e"])
+    eq_cycle = metas["equity"]["집계주기"]
+    if eq_cycle == ["결산"]:
+        equity_annual = True
+    elif eq_cycle == ["3"]:
+        equity_annual = False
+    else:
+        raise ValueError(f"자본 파일 집계주기를 해석할 수 없습니다: {eq_cycle} (결산 또는 3=분기만 지원)")
+    fund, fstats = fundamentals_standard(d["ni"], d["avail_n"], d["equity"], d["avail_e"], equity_annual=equity_annual)
     save_standard(fund, "fundamentals", std)
 
     beta = d["beta"].copy()

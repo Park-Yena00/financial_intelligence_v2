@@ -151,70 +151,92 @@ def _usable(d: pd.Timestamp) -> pd.Period:
 def hand_check_fundamentals(feat, mc_raw: pd.DataFrame, cache_dir: str, n: int = 40, seed: int = 1) -> pd.DataFrame:
     """12월 결산 기업 표본으로 EP·BM·ROE를 DataGuide 원본(달력 분기)에서 직접 재계산.
 
-    발표일이 없는 분기는 파이프라인과 같은 규칙(분기 말 + fallback_lag_days_quarter)을 직접 적용한다.
+    자본은 EquityAll(주재무제표, 분기 말 잔액)이 캐시에 있으면 그것을, 없으면 Equity(연결, 결산)를 쓴다.
+    발표일이 없거나 기간 말 이전인 경우 파이프라인과 같은 대체 규칙(4분기 = 결산 + 90일 월말, 나머지 = 분기 말 + 45일)을
+    직접 적용한다. BM = 쓸 수 있는 가장 최근 자본 / MC_(t-1), ROE = TTM 순이익 / (자본_q + 자본_(q-4)) / 2.
     """
     cache = Path(cache_dir)
     if not (cache / "NI.pkl").exists():
         return pd.DataFrame()
-    NI, EQ = pd.read_pickle(cache / "NI.pkl"), pd.read_pickle(cache / "Equity.pkl")
+    quarterly = (cache / "EquityAll.pkl").exists()
+    NI = pd.read_pickle(cache / "NI.pkl")
+    EQ = pd.read_pickle(cache / ("EquityAll.pkl" if quarterly else "Equity.pkl"))
     AN, AE = pd.read_pickle(cache / "AvailableAtN.pkl"), pd.read_pickle(cache / "AvailableAtE.pkl")
-    from src.ingest.dataguide_build import fiscal_year_end_months
-    # 결산월이 처음부터 끝까지 12월인 기업만 (결산월 변경 기업은 달력 연도 재계산이 맞지 않음)
-    dec = set()
-    for c, m in fiscal_year_end_months(EQ).items():
-        v = EQ[c].dropna()
-        chg = v.index[1:][v.values[1:] != v.values[:-1]]
-        if m == 12 and all(d.month == 1 for d in chg):
-            dec.add(c)
+    from src.ingest.dataguide_build import fiscal_year_end_from_lag, fiscal_year_end_months
+    if quarterly:
+        dec = {c for c, m in fiscal_year_end_from_lag(EQ, AE.reindex(columns=EQ.columns)).items() if m == 12}
+    else:
+        dec = set()
+        for c, m in fiscal_year_end_months(EQ).items():
+            v = EQ[c].dropna()
+            chg = v.index[1:][v.values[1:] != v.values[:-1]]
+            if m == 12 and all(d.month == 1 for d in chg):
+                dec.add(c)
     rng = np.random.default_rng(seed)
     cand = feat[(feat["period"] == "train") & feat["target"].notna() & (feat[DATE] >= "2006-01")
                 & ("A" + feat[ASSET]).isin(dec) & feat["x_EP"].notna()]
     rows = cand.iloc[rng.choice(len(cand), size=min(n, len(cand)), replace=False)]
     q_idx = NI.index.to_period("Q")
+    max_age = DEFAULT_CONFIG.max_fundamental_age_months
+
+    def avail_of(raw, q):
+        d = pd.to_datetime(str(int(raw)), format="%Y%m%d") if pd.notna(raw) else pd.NaT
+        qe = q.end_time.normalize()
+        if pd.isna(d) or d <= qe:                       # 결측·기간 말 이전 발표일 -> 대체 규칙
+            if q.quarter == 4:
+                d = qe + pd.Timedelta(days=DEFAULT_CONFIG.fallback_lag_days_annual) + pd.offsets.MonthEnd(0)
+            else:
+                d = qe + pd.Timedelta(days=DEFAULT_CONFIG.fallback_lag_days_quarter)
+        return d
+
     out = []
     for _, row in rows.iterrows():
         code, t = row[ASSET], pd.Period(row[DATE])
         A = "A" + code
-        # 분기별 (값, 발표일)
-        qv = NI[A].groupby(q_idx).last()
-        qa = AN[A].groupby(q_idx).last()
-
-        def q_avail(q):
-            v = qa.get(q)
-            d = pd.to_datetime(str(int(v)), format="%Y%m%d") if pd.notna(v) else pd.NaT
-            if pd.isna(d) or d <= q.end_time.normalize():      # 결측·기간 말 이전 발표일 -> 대체 규칙
-                d = q.end_time.normalize() + pd.Timedelta(days=DEFAULT_CONFIG.fallback_lag_days_quarter)
-            return d
-
-        usable_q = [q for q in qv.index if pd.notna(qv.get(q)) and _usable(q_avail(q)) <= t]
+        mc = mc_raw[code].get(str(t - 1), np.nan)
         exp = {}
+        # 순이익: 분기 단독값, TTM = 연속 4분기 합
+        qv, qa = NI[A].groupby(q_idx).last(), AN[A].groupby(q_idx).last()
+        usable_q = [q for q in qv.index if pd.notna(qv.get(q)) and _usable(avail_of(qa.get(q), q)) <= t]
+        ttm = np.nan
         if usable_q:
             q = max(usable_q)
             four = [q - k for k in range(4)]
-            if all(pd.notna(qv.get(x)) for x in four):
+            if all(pd.notna(qv.get(x)) for x in four) and (t - q.asfreq("M", "end")).n <= max_age:
                 ttm = sum(qv[x] for x in four) * 1e3
-                exp["EP"] = ttm / mc_raw[code].get(str(t - 1), np.nan)
-                y_idx = EQ.index.to_period("Y")
-                ev = EQ[A].groupby(y_idx).last()
-                ea = AE[A][AE.index.month == 12].groupby(AE.index[AE.index.month == 12].to_period("Y")).last()
-                def y_avail(y):
-                    v = ea.get(y)
-                    d = pd.to_datetime(str(int(v)), format="%Y%m%d") if pd.notna(v) else pd.NaT
-                    ye = pd.Timestamp(f"{y.year}-12-31")
-                    if pd.isna(d) or d <= ye:
-                        d = ye + pd.Timedelta(days=DEFAULT_CONFIG.fallback_lag_days_annual) + pd.offsets.MonthEnd(0)
-                    return d
-
-                usable_y = [y for y in ev.index if pd.notna(ev.get(y)) and _usable(y_avail(y)) <= t]
-                if usable_y:
-                    y = max(usable_y)
-                    if (t - pd.Period(f"{y.year}-12", "M")).n <= DEFAULT_CONFIG.max_fundamental_age_months:
-                        e = ev[y] * 1e3
-                        exp["BM"] = e / mc_raw[code].get(str(t - 1), np.nan) if e > 0 else np.nan
-                        if pd.notna(ev.get(y - 1)):
-                            avg = (e + ev[y - 1] * 1e3) / 2
-                            # ROE 분모의 기준 연도는 TTM 끝 분기가 아니라 '공개된 최신 자본'
-                            exp["ROE"] = ttm / avg if avg > 0 else np.nan
+                exp["EP"] = ttm / mc
+        # 자본
+        if quarterly:
+            ev = EQ[A].groupby(q_idx).last()
+            ea = AE[A].groupby(AE.index.to_period("Q")).last()
+            av = {q: avail_of(ea.get(q), q) for q in ev.index if pd.notna(ev.get(q))}
+            usable_e = [q for q in av if _usable(av[q]) <= t]
+            if usable_e:
+                q = max(usable_e)
+                if (t - q.asfreq("M", "end")).n <= max_age:
+                    e = ev[q] * 1e3
+                    exp["BM"] = e / mc if e > 0 else np.nan
+            # ROE 분모: (자본_q + 자본_(q-4))/2, 두 값이 모두 공개된 가장 최근 q
+            usable_avg = [q for q in av if (q - 4) in av and _usable(max(av[q], av[q - 4])) <= t]
+            if usable_avg and pd.notna(ttm):
+                q = max(usable_avg)
+                if (t - q.asfreq("M", "end")).n <= max_age:
+                    avg = (ev[q] + ev[q - 4]) * 1e3 / 2
+                    exp["ROE"] = ttm / avg if avg > 0 else np.nan
+        else:
+            y_idx = EQ.index.to_period("Y")
+            ev = EQ[A].groupby(y_idx).last()
+            ea = AE[A][AE.index.month == 12].groupby(AE.index[AE.index.month == 12].to_period("Y")).last()
+            yq = lambda y: pd.Period(f"{y.year}Q4")
+            usable_y = [y for y in ev.index if pd.notna(ev.get(y)) and _usable(avail_of(ea.get(y), yq(y))) <= t]
+            if usable_y and pd.notna(ttm):
+                y = max(usable_y)
+                if (t - pd.Period(f"{y.year}-12", "M")).n <= max_age:
+                    e = ev[y] * 1e3
+                    exp["BM"] = e / mc if e > 0 else np.nan
+                    if pd.notna(ev.get(y - 1)):
+                        avg = (e + ev[y - 1] * 1e3) / 2
+                        exp["ROE"] = ttm / avg if avg > 0 else np.nan
         for k, v in exp.items():
             got = row[BASE_PREFIX + k]
             ok = (pd.isna(got) and pd.isna(v)) or (pd.notna(got) and pd.notna(v) and np.isclose(got, v, rtol=1e-9))

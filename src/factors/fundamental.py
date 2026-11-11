@@ -48,9 +48,12 @@ def prepare_fundamentals(fund: pd.DataFrame, config: PipelineConfig = DEFAULT_CO
 
     pref = config.fundamental_basis
     if pref in ("consolidated", "separate"):
+        if (df["basis"] == "primary").any():
+            warnings.warn("fundamentals: 주재무제표(primary) 자료는 fundamental_basis='consolidated'/'separate'에서 제외됩니다.")
         df = df[df["basis"] == pref]
     elif pref == "consolidated_first":
-        order = df["basis"].map({"consolidated": 0, "separate": 1}).fillna(2)
+        # primary = 주재무제표(연결이 있으면 연결, 없으면 별도) -> 이미 '연결 우선' 결과이므로 연결과 같은 순위
+        order = df["basis"].map({"consolidated": 0, "primary": 0, "separate": 1}).fillna(2)
         df = df.assign(_o=order).sort_values("_o")
         best = df.groupby(KEY + ["period_end", "item"])["_o"].transform("min")
         df = df[df["_o"] == best].drop(columns="_o")

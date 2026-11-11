@@ -37,7 +37,7 @@ FUNDAMENTAL_COLUMNS = {
     "item": "표준 항목명 (FUNDAMENTAL_ITEMS 참고)",
     "value": "값 (원 단위, float)",
     "is_cumulative": "flow 항목이 연초부터 누적값인지 (bool)",
-    "basis": "consolidated | separate",
+    "basis": "consolidated | separate | primary(주재무제표: 연결 있으면 연결, 없으면 별도)",
     "available_at": "최초 공시일 (YYYY-MM-DD, 모르면 비움 -> 보수적 대체 규칙 적용)",
     "source": "원천 식별 (예: dataguide:FP50000500)",
 }

@@ -7,8 +7,9 @@ import numpy as np
 import pandas as pd
 
 from src.factors.fundamental import prepare_fundamentals, ttm_flow
-from src.ingest.dataguide_build import (_quarter_frame, adjusted_daily_return, fiscal_year_end_months,
-                                        limit_hits, read_dataguide_sheet)
+from src.ingest.dataguide_build import (_quarter_frame, adjusted_daily_return, fiscal_year_end_from_lag,
+                                        fiscal_year_end_months, fundamentals_standard, limit_hits,
+                                        read_dataguide_sheet)
 
 
 def frame(d, idx):
@@ -77,6 +78,43 @@ class TestFundamentals(unittest.TestCase):
         q = rec.set_index("period_end")["value"]
         exp = q.loc[["2009-06-30", "2009-09-30", "2009-12-31", "2010-03-31"]].sum()
         self.assertAlmostEqual(t.loc[pd.Timestamp("2010-03-31"), "value"], exp)
+
+
+class TestQuarterlyEquity(unittest.TestCase):
+    """EquityAll(주재무제표, 집계주기 3 = 분기 말 잔액) 처리."""
+
+    def setUp(self):
+        months = pd.date_range("2009-01-31", "2011-12-31", freq="ME")
+        q_end = lambda m: pd.Period(m, "Q").end_time.normalize()
+        # 12월 결산: 4분기(12월 말) 발표 90일, 나머지 45일
+        lag = lambda m: 88 if q_end(m).month == 12 else 44
+        self.av = pd.DataFrame({"A1": [float((q_end(m) + pd.Timedelta(days=lag(m))).strftime("%Y%m%d")) for m in months]},
+                               index=months)
+        self.eq = pd.DataFrame({"A1": [100.0 + pd.Period(m, "Q").ordinal for m in months]}, index=months)
+        self.ni = pd.DataFrame({"A1": [1.0 + pd.Period(m, "Q").quarter for m in months]}, index=months)
+
+    def test_fiscal_year_end_from_report_lag(self):
+        self.assertEqual(fiscal_year_end_from_lag(self.eq, self.av), {"A1": 12})
+
+    def test_quarterly_equity_records_each_quarter(self):
+        f, st = fundamentals_standard(self.ni, self.av, self.eq, self.av, equity_annual=False)
+        e = f[f["item"] == "equity_parent"].set_index("period_end")
+        self.assertEqual(st["equity_periodicity"], "quarterly")
+        self.assertEqual(len(e), 12)                                      # 3년 x 4분기
+        self.assertEqual(e.loc["2010-06-30", "fiscal_quarter"], 2)
+        self.assertEqual(e.loc["2010-12-31", "fiscal_quarter"], 4)
+        self.assertEqual(e.loc["2010-06-30", "available_at"], "2010-08-13")
+        self.assertTrue((e["basis"] == "primary").all())
+        self.assertTrue((f[f["item"] == "ni_parent"]["basis"] == "primary").all())
+
+    def test_roe_denominator_uses_quarter_four_quarters_ago(self):
+        from src.factors.fundamental import stock_item
+        f, _ = fundamentals_standard(self.ni, self.av, self.eq, self.av, equity_annual=False)
+        f["asset_id"] = "000001"
+        avg = stock_item(prepare_fundamentals(f), "equity_parent", average_with_year_ago=True).set_index("period_end")
+        e = f[f["item"] == "equity_parent"].set_index("period_end")["value"]
+        self.assertAlmostEqual(avg.loc[pd.Timestamp("2010-06-30"), "value"],
+                               (e.loc["2010-06-30"] + e.loc["2009-06-30"]) / 2)
 
 
 class TestReader(unittest.TestCase):
