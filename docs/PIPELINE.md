@@ -124,6 +124,7 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 | ④ 대표 모델·조건 | Ridge·GBRT·MLP, Rank 표현·Rank Target 고정, 하이퍼파라미터 DEFAULT_PARAMS | 기록(미실행) |
 | ⑤ 판정 | 전부 통과 → 2015-07 확정 / 일부 통과 → 통과 모델군만 적용, 나머지는 1A 병행 보고 / 전부 실패 → 1A 유지, 2단계 재검토 | 기록(미실행) |
 | 범위 | 현재 1A·1B·1C는 단일 Fold(2017-12까지 1회 학습 → 2018~2021). walk-forward 전 예비 판정으로만 표기. 1C는 참고 | 기록(미실행) |
+| walk-forward 참고 실행 | 선형 기준선이 Ridge Rank로 정해졌지만 Raw와 차이가 0.0003(t 0.10)으로 사실상 동점이므로, walk-forward에서 **Ridge Raw(Rank Target)도 1A·1B·1C로 함께 실행해 참고 보고**한다. 판정은 ④의 대표 모델(Ridge Rank·GBRT·MLP)로만 한다 (2026-11-11 추가) | 계획 |
 
 **Step 5 결과와 팀 결정 (2026-11-10):** Rank Target에서 Ridge Raw 0.0846 > Rank 0.0830(차이 −0.0016, NW t −0.51, 유의하지 않음). 사전 규칙대로 **선형 기준선 = Ridge Raw(Rank Target)**. ④(Ridge·GBRT·MLP, Rank 표현·Rank Target)는 학습 기간 비교 조건이므로 유지. Ridge Raw로도 1A·1B를 참고 실행한다.
 
