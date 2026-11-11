@@ -50,8 +50,11 @@ def perturb(panel: pd.DataFrame, ext: ExternalData, seed=99):
     beta = ext.extra["beta_monthly"].copy()
     bf = beta["date"] >= T
     beta.loc[bf, "beta"] = rng.normal(1, 1, bf.sum())
+    ivol = ext.extra["ivol_monthly"].copy()
+    vf = ivol["date"] >= T
+    ivol.loc[vf, "ivol"] = rng.uniform(0.001, 0.1, vf.sum())
     return p, ExternalData(fundamentals=fund, daily=daily, market_daily=market, macro=macro,
-                           extra={"beta_monthly": beta, "disclosure": disc}), \
+                           extra={"beta_monthly": beta, "ivol_monthly": ivol, "disclosure": disc}), \
         ExternalData(fundamentals=impute_available_at(ext.fundamentals, DEFAULT_CONFIG).drop(columns="available_imputed"),
                      daily=ext.daily, market_daily=ext.market_daily, macro=ext.macro,
                      extra=dict(ext.extra))

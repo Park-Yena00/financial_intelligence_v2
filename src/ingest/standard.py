@@ -6,6 +6,7 @@
   market_daily.csv   src/schema.MARKET_DAILY_COLUMNS
   macro_monthly.csv  src/schema.MACRO_COLUMNS
   beta_monthly.csv   date(YYYY-MM), asset_id, beta  (DataGuide 산출 월말 베타 등 외부 계산 베타)
+  ivol_monthly.csv   date(YYYY-MM = 잔차 월 m), asset_id, ivol, n_obs  (src.ingest.ivol_build, FF3 일별 회귀)
   disclosure_scores.csv  asset_id, available_at, score_name, value[, rcept_no]  (2단계 공시 위험도)
 
 test 격리: include_test=False(기본)이면 2022-01-01 이후 날짜/공시의 정보는 읽은 직후 버린다.
@@ -23,7 +24,8 @@ from src.schema import (DAILY_REQUIRED, FUNDAMENTAL_COLUMNS, MACRO_COLUMNS, MARK
 DEFAULT_EXTERNAL_DIR = "data/external/standard"
 FILES = {"fundamentals": "fundamentals.csv", "daily": "daily.csv",
          "market_daily": "market_daily.csv", "macro": "macro_monthly.csv",
-         "beta_monthly": "beta_monthly.csv", "disclosure": "disclosure_scores.csv"}
+         "beta_monthly": "beta_monthly.csv", "ivol_monthly": "ivol_monthly.csv",
+         "disclosure": "disclosure_scores.csv"}
 CUTOFF = pd.Timestamp(TEST_START + "-01")
 
 
@@ -38,7 +40,7 @@ def cut_test(name: str, df: pd.DataFrame) -> pd.DataFrame:
         pe = pd.to_datetime(df["period_end"])
         av = pd.to_datetime(df["available_at"], errors="coerce")
         return df[(pe < CUTOFF) & (av.isna() | (av < CUTOFF))]
-    if name in ("macro", "beta_monthly"):
+    if name in ("macro", "beta_monthly", "ivol_monthly"):
         return df[df["date"].astype(str).str[:7] < TEST_START]
     return df[pd.to_datetime(df["date"]) < CUTOFF]
 
@@ -47,6 +49,7 @@ def validate(name: str, df: pd.DataFrame) -> pd.DataFrame:
     required = {"fundamentals": [c for c in FUNDAMENTAL_COLUMNS if c not in ("is_cumulative", "basis", "source")],
                 "daily": DAILY_REQUIRED, "market_daily": list(MARKET_DAILY_COLUMNS),
                 "macro": list(MACRO_COLUMNS), "beta_monthly": ["date", "asset_id", "beta"],
+                "ivol_monthly": ["date", "asset_id", "ivol"],
                 "disclosure": ["asset_id", "available_at", "score_name", "value"]}[name]
     require_columns(df, required, name)
     if "asset_id" in df:
@@ -70,7 +73,7 @@ def load_external(path: str = DEFAULT_EXTERNAL_DIR, include_test: bool = False, 
             print(f"[external] {name}: {len(df):,}행 (test 격리로 제외 {n0 - len(df):,}행)")
         out[name] = df.reset_index(drop=True)
     extra = {}
-    for k in ("beta_monthly", "disclosure"):
+    for k in ("beta_monthly", "ivol_monthly", "disclosure"):
         v = out.pop(k, None)
         if v is not None:
             extra[k] = v

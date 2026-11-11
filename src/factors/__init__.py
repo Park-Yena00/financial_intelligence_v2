@@ -8,6 +8,7 @@
 from src.factors.daily import build_beta, build_beta_external, build_turnover_max
 from src.factors.disclosure import build_disclosure_factors
 from src.factors.fundamental import build_fundamental_factors
+from src.factors.ivol import build_ivol
 from src.factors.macro import build_macro_factors
 from src.factors.price import build_price_factors
 from src.factors.registry import (BUILDERS, REGISTRY, ExternalData, FactorSpec, register,
@@ -18,6 +19,7 @@ register_builder("fundamental", build_fundamental_factors)
 register_builder("turnover_max", build_turnover_max)
 register_builder("beta", build_beta)
 register_builder("beta_dg", build_beta_external)
+register_builder("ivol", build_ivol)
 register_builder("macro", build_macro_factors)
 register_builder("disclosure", build_disclosure_factors)
 
@@ -44,6 +46,9 @@ for spec in [
     FactorSpec("BETA", +1, "beta", ("daily", "market_daily"), description="CAPM Beta (일별, t-1월 말까지)"),
     FactorSpec("BETA_DG", +1, "beta_dg", ("beta_monthly",),
                description="DataGuide 52주 로그베타 그대로 사용 (월말 m -> t=m+1). 본 연구 Beta 팩터(교수님 확인)"),
+    # 2026-11-11 추가 (경영 팀 제안, 중간보고서에서는 Turnover 통제 시 비유의로 제외했던 팩터)
+    FactorSpec("IVOL", -1, "ivol", ("ivol_monthly",),
+               description="고유변동성: 월 m 일별 FF3 회귀 잔차 표준편차(최소 15 거래일) -> t=m+1"),
     FactorSpec("IR_EXP", -1, "macro", ("macro",), group="macro", description="ΔCD91_{t-1} × β"),
     FactorSpec("FX_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnFX_{t-1} × β"),
     FactorSpec("OIL_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnWTI_{t-1} × β"),

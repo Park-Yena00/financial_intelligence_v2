@@ -59,6 +59,11 @@ def perturb_after(panel: pd.DataFrame, ext: ExternalData, T: str, seed: int = 0)
         bf = b["date"].astype(str).str[:7] >= T
         b.loc[bf, "beta"] = rng.normal(1, 1, bf.sum())
         extra["beta_monthly"] = b
+    if "ivol_monthly" in extra:
+        v = extra["ivol_monthly"].copy()
+        vf = v["date"].astype(str).str[:7] >= T
+        v.loc[vf, "ivol"] = rng.uniform(0.001, 0.2, vf.sum())
+        extra["ivol_monthly"] = v
     if "disclosure" in extra:
         dd = extra["disclosure"].copy()
         dm = pd.to_datetime(dd["available_at"]) >= cut
@@ -285,8 +290,43 @@ def hand_check_macro(feat, panel, macro, n: int = 40, seed: int = 2) -> pd.DataF
     return pd.DataFrame(rows)
 
 
+def hand_check_ivol(feat, ivol_dir: str, cache_dir: str, n: int = 40, seed: int = 3) -> pd.DataFrame:
+    """IVOL 독립 재계산: DataGuide 원본 엑셀에서 월 m=t−1 일별 자료를 다시 읽어 정규방정식으로 FF3 회귀.
+
+    파이프라인(np.linalg.lstsq)과 다른 풀이(np.linalg.solve(X'X, X'y))를 쓴다. 거래량 0인 날은 제외(원본 캐시).
+    """
+    from src.ingest.dataguide_build import read_dataguide_sheet
+    d = Path(ivol_dir)
+    _, R = read_dataguide_sheet(d / "DailyReturn.xlsx")
+    s = {k: read_dataguide_sheet(d / f"{k}.xlsx")[1].iloc[:, 0] for k in ("KospiReturn", "smb", "hml", "cd")}
+    V = pd.read_pickle(Path(cache_dir) / "CumulativeVolume.pkl").reindex(index=R.index, columns=R.columns)
+    cand = feat[(feat["period"] == "train") & feat["target"].notna() & feat[BASE_PREFIX + "IVOL"].notna()]
+    rows = cand.iloc[np.random.default_rng(seed).choice(len(cand), size=min(n, len(cand)), replace=False)]
+    out = []
+    for _, r in rows.iterrows():
+        m = pd.Period(r[DATE]) - 1
+        sel = R.index.to_period("M") == m
+        A = "A" + r[ASSET]
+        rf = s["cd"][sel] / 100 / 252
+        y = R.loc[sel, A] / 100 - rf
+        X = pd.DataFrame({"c": 1.0, "m": s["KospiReturn"][sel] / 100 - rf, "s": s["smb"][sel] / 100,
+                          "h": s["hml"][sel] / 100})
+        ok = y.notna() & X.notna().all(axis=1) & (V.loc[sel, A] > 0)
+        exp = np.nan
+        if ok.sum() >= 15:
+            Xv, yv = X[ok].to_numpy(), y[ok].to_numpy()
+            b = np.linalg.solve(Xv.T @ Xv, Xv.T @ yv)
+            e = yv - Xv @ b
+            exp = float(np.sqrt(((e - e.mean()) ** 2).sum() / (len(e) - 1)))
+        got = r[BASE_PREFIX + "IVOL"]
+        out.append({"date": r[DATE], "asset_id": r[ASSET], "factor": "IVOL", "expected": exp, "pipeline": got,
+                    "match": bool(np.isclose(exp, got, rtol=1e-8, atol=1e-12) or (np.isnan(exp) and np.isnan(got)))})
+    return pd.DataFrame(out)
+
+
 def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_dir="data/external/cache",
-              cut_months=("2005-06", "2012-03", "2018-12"), n_hand=40, out_root="outputs") -> dict:
+              cut_months=("2005-06", "2012-03", "2018-12"), n_hand=40, out_root="outputs",
+              ivol_dir: str | None = None) -> dict:
     panel = load_data(raw_dir)
     ext = load_external(external_dir, verbose=False) if Path(external_dir).exists() else ExternalData()
     with warnings.catch_warnings():
@@ -305,6 +345,8 @@ def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_d
         iso["beta_max_month"] = str(ext.extra["beta_monthly"]["date"].max())
     if ext.macro is not None:
         iso["macro_max_month"] = str(ext.macro["date"].max())
+    if "ivol_monthly" in ext.extra:
+        iso["ivol_max_month"] = str(ext.extra["ivol_monthly"]["date"].max())
     iso["ok"] = (not iso["has_test_rows"]) and all(
         str(v)[:7] < TEST_START for k, v in iso.items() if k.endswith(("date", "available", "month")))
     rep["test_isolation"] = iso
@@ -320,6 +362,8 @@ def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_d
     hc = pd.concat([hc, hand_check_fundamentals(feat, mc_raw, cache_dir, n=n_hand)], ignore_index=True)
     if ext.macro is not None and any(f in factors for f in ("IR_EXP", "FX_EXP", "OIL_EXP")):
         hc = pd.concat([hc, hand_check_macro(feat, panel, ext.macro, n=n_hand)], ignore_index=True)
+    if ivol_dir and "IVOL" in factors:
+        hc = pd.concat([hc, hand_check_ivol(feat, ivol_dir, cache_dir, n=n_hand)], ignore_index=True)
     rep["hand_check"] = {"n_checks": int(len(hc)), "n_mismatch": int((~hc["match"]).sum()),
                          "by_factor": hc.groupby("factor")["match"].agg(["count", "sum"]).to_dict("index")}
 
@@ -346,5 +390,6 @@ if __name__ == "__main__":
     ap.add_argument("--external", default="data/external/standard")
     ap.add_argument("--cache", default="data/external/cache")
     ap.add_argument("--n-hand", type=int, default=40)
+    ap.add_argument("--ivol-dir", default=None, help="IVOL 원본 엑셀 폴더(있으면 IVOL 손계산 포함)")
     a = ap.parse_args()
-    run_audit(a.raw, a.external, a.cache, n_hand=a.n_hand)
+    run_audit(a.raw, a.external, a.cache, n_hand=a.n_hand, ivol_dir=a.ivol_dir)

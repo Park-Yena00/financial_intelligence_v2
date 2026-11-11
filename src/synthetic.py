@@ -107,5 +107,7 @@ def make_external(panel: pd.DataFrame, seed: int = 1, daily_start: str = "2000-0
         "score_name": rng.choice(["event", "risk_dict", "risk_llm"], n_disc),
         "value": rng.integers(0, 5, n_disc).astype(float),
     })
+    ivol = pd.DataFrame([(m, c, abs(v)) for m in mon for c, v in zip(codes, rng.normal(0.02, 0.01, len(codes)))],
+                        columns=["date", "asset_id", "ivol"])
     return ExternalData(fundamentals=fund, daily=daily, market_daily=market, macro=macro,
-                        extra={"beta_monthly": beta, "disclosure": disc})
+                        extra={"beta_monthly": beta, "ivol_monthly": ivol, "disclosure": disc})
