@@ -28,7 +28,7 @@ ECOS / FRED (macro_fetch.py)    ────────────────
 | `src/factors/registry.py` | 팩터 등록·가설 부호·필요 자료 | 완료 |
 | `src/factors/price.py` | REV, MOM3/6/12-2/12-6, SIZE | 완료 (실데이터 즉시 실행 가능) |
 | `src/asof.py` | 공시일 기준 as-of 결합, 공시일 대체 규칙 | 완료 |
-| `src/factors/fundamental.py` | BM, EP, ROE (TTM, 평균자본) | 로직 완료, 실데이터 검증 필요 |
+| `src/factors/fundamental.py` | BM, EP, ROE (TTM, 분기 평균자본) | 실데이터 검증 완료(2026-11-11) |
 | `src/factors/daily.py` | TURNOVER, MAX, BETA | 로직 완료, 실데이터 검증 필요 |
 | `src/factors/macro.py` | IR/FX/OIL 노출 (A2 식, 단일 회귀 β) | 실데이터 검증 완료(2026-11-10) |
 | `src/preprocess.py` | 월별 winsorize/rank, 결측 플래그 | 완료 |
@@ -76,7 +76,8 @@ python main.py
 | CumulativeVolume, SharesOutstanding | TURNOVER | Σ 거래량/상장주식수 (일별), 유효 거래일 = 종가 있음 & 거래량>0 |
 | CAPMBeta | BETA_DG | **본 연구의 Beta 팩터로 확정(2026-11-10)**. DataGuide 52주 로그베타를 가공 없이 그대로 사용, 월말 m 값 -> t=m+1. 교수님 확인: A2 정의와 세부 산식 차이는 매우 세밀한 수준이라 사용 무방. 부록 A2 BETA(직접 계산)는 KOSPI 일별 자료가 없어 자동 제외 |
 | NI + AvailableAtN | EP, ROE | 분기 단독(천원 -> 원). 값·발표일이 바뀌는 지점으로 회계기간을 나눠 3·6·9월 결산 기업도 처리. TTM = 연속 4분기 합 |
-| Equity + AvailableAtE | BM, ROE | 연간(결산) 자본. 발표일은 결산월 행의 값(=사업보고서 발표일) |
+| EquityAll + AvailableAtE | BM, ROE | **2026-11-11부터.** 자본총계(지배) 주재무제표(M000903003, 연결 있으면 연결·없으면 별도) **분기 말 잔액**. 분기마다 실적보고서 발표일 기준으로 결합. BM = 공개된 최신 분기 자본, ROE 분모 = (자본_q + 자본_(q−4))/2 (중간보고서 정의). 결산월은 분기별 '기간 말 → 발표일' 간격(사업보고서 90일 vs 분기 45일)으로 추정 |
+| Equity + AvailableAtE | (예비) | 11/10까지 쓰던 연결 기준 결산 자본(6000903003). EquityAll이 없을 때만 사용. 연결재무제표가 없는 기업이 비어 BM 69%·ROE 62% |
 | MarketCap | 대조용 | 교수님 시가총액과 대조 (target·SIZE는 교수님 자료 사용) |
 
 DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 값을 **발표 전부터** 보여 준다. 반드시 AvailableAt 발표일로 as-of 결합한다(파이프라인이 처리).
@@ -126,6 +127,8 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 
 **Step 5 결과와 팀 결정 (2026-11-10):** Rank Target에서 Ridge Raw 0.0846 > Rank 0.0830(차이 −0.0016, NW t −0.51, 유의하지 않음). 사전 규칙대로 **선형 기준선 = Ridge Raw(Rank Target)**. ④(Ridge·GBRT·MLP, Rank 표현·Rank Target)는 학습 기간 비교 조건이므로 유지. Ridge Raw로도 1A·1B를 참고 실행한다.
 
+**Step 5 재실행 (2026-11-11, EquityAll 반영, 새 환경):** Rank Target에서 Ridge Rank 0.0852 > Raw 0.0849(차이 +0.0003, NW t 0.10, Rank 우세 1/3 Fold). 사전 규칙상 Rank가 더 높으므로 **선형 기준선 = Ridge Rank**로 확정하고 다음 단계 진행. 차이는 유의하지 않아 사실상 동점이며, 11/10의 Raw 기준선 결정은 이 결과로 대체된다.
+
 **Step 7 잠정 보류(이번 실험은 아래 값 그대로 진행):** 하이퍼파라미터 = DEFAULT_PARAMS(탐색 없음), 거시 β 60개월·최소 36개월·Validation 중 월별 재추정, ΔCD=0 월의 IR_EXP 그대로, 자본 재추출 전 BM·ROE 커버리지, Rank Target 채택 근거 기록(예비 실행에서 전 모델 우세 확인 후 채택). Step 8 '최고 모델' = 3-Fold 144개월 통합 월평균 IC 최댓값(Rank Average 이하 모델 배제).
 
 ## 파서 작성 시 규칙 (표준 형식으로 바꿀 때 반드시 지킬 것)
@@ -154,7 +157,7 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 
 - 교수님 자료 체크섬 OK. DataGuide 월말 종가는 교수님 종가와 99.9% 일치, 주식수·시가총액 97.7% 일치
 - 팩터 값을 원자료에서 손으로 다시 계산해 5개 종목·월에서 12개 팩터 모두 일치 확인
-- 자본(Equity)이 '연결 지배' 기준으로만 추출되어 연결재무제표가 없는 기업은 자본이 비어 BM 68%, ROE 62% 커버리지 -> **주재무제표(M) 기준 재추출 필요**
+- 자본: 11/10까지는 연결 기준(6000903003) 결산 자본만 있어 BM 69%, ROE 62%. **11/11 주재무제표 분기 자본(EquityAll)으로 교체 → BM 98%, ROE 94%**. 기준 전환(2011년 이전 개별, 2011~2012 일부 분기 개별, 이후 연결)은 한계로 기록
 - 2000~2004 발표일 결측 비율 높음(순이익 29%) -> 보수적 대체 규칙 적용 중
 - Return Target 은 월 수익률 최대 +896% 같은 극단값에 Ridge 계수가 끌려가 Raw+Ridge 성능이 낮음. Rank Target 으로 학습하면 개선(사전 등록된 비교 항목)
 - Beta: DataGuide 52주 로그베타(BETA_DG)를 그대로 사용(교수님 확인, 2026-11-10). KOSPI 일별이 없어 A2 직접 계산 BETA는 제외
