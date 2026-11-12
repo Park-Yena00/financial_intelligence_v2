@@ -6,7 +6,8 @@
 - DailyReturn.xlsx : 종목별 일별 수정주가수익률(%)       S41000170F
 - KospiReturn.xlsx : KOSPI 일별 수익률(%)                 I.001
 - smb.xlsx, hml.xlsx: DataGuide 2x3 SMB·HML 일별 수익률(%) 3FM.2B3.SMB / HML
-- cd.xlsx          : 91일물 금리(연 %) — 원본 아이템명은 '시장금리:CP(91일)'(자료사전에는 CD로 기재, 확인 필요)
+- cd.xlsx          : 91일물 금리(연 %) — 원본 아이템명은 '시장금리:CP(91일)'(회귀식 문서는 CD 91일물).
+                     CD 91일물로 교체 예정(2026-11-12 결정): CD 일별 자료를 같은 파일명(cd.xlsx)으로 받아 재실행
 - (선택) CumulativeVolume.xlsx(공유용1): 거래량 0인 날(거래정지)을 회귀에서 제외하는 데 사용
 
 계산 (월 m, 종목 i)
