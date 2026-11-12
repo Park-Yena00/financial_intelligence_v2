@@ -15,9 +15,13 @@
   % -> 소수(/100),  Rf,d = (금리/100)/252
   월 m 값은 파이프라인에서 다음 달 t = m+1 행에 붙는다(src/factors/ivol.py).
 
-거래정지일 처리: DataGuide 수정주가수익률은 거래량 0인 날에도 0%로 채워져 있다(11/11 확인, 약 7.2만 셀).
-이 날을 넣으면 잔차가 인위적으로 작아지므로, 거래량 파일이 주어지면 '거래량 > 0'인 날만 쓴다
-(Beta 계산의 '유효 거래일' 원칙과 같음). exclude_nontrading=False 로 경영 팀 원래 코드와 같은 결과를 낼 수 있다.
+거래정지일 처리 — 확정 규칙(2026-11-12, 경영 팀 합의):
+  회귀식 문서의 '해당 월의 일별 거래일'은 '그 종목이 실제로 거래된 날(거래량 > 0)'로 해석한다.
+  DataGuide 수정주가수익률은 거래량 0인 날에도 0%로 채워져 있어(11/11 확인, 약 7.2만 셀) 이 날을 넣으면
+  잔차가 인위적으로 작아진다. 따라서 거래량 0인 날은 그 종목 회귀에서만 제외하고(요인 자료·다른 날은 그대로),
+  제외 후 유효 거래일이 15일 미만이면 결측으로 둔다. 파이프라인의 Beta·MAX·Turnover '유효 거래일'
+  (수익률 관측 + 거래량 > 0, src/factors/daily.py) 원칙과 같다.
+  exclude_nontrading=False(--keep-nontrading)는 경영 팀 원 코드(calculate.py) 재현·비교용이며 확정 규칙이 아니다.
 
 실행: python -m src.ingest.ivol_build <ivol 폴더> [--volume <공유용1 폴더>]
 """
@@ -83,6 +87,9 @@ def monthly_ivol(ret_pct: pd.DataFrame, mkt_pct: pd.Series, smb_pct: pd.Series, 
 
 def build(ivol_dir, volume_dir=None, out: str | Path = DEFAULT_EXTERNAL_DIR, exclude_nontrading: bool = True,
           verbose: bool = True) -> dict:
+    if exclude_nontrading and volume_dir is None:
+        raise ValueError("확정 규칙(거래량 0인 날 제외)에는 거래량 폴더(--volume, 공유용1)가 필요합니다. "
+                         "경영 팀 원 코드 재현(비교용)만 하려면 --keep-nontrading 을 쓰세요.")
     d = Path(ivol_dir)
     paths = {k: d / f"{v}.xlsx" for k, v in FILES.items()}
     _, ret = read_dataguide_sheet(paths["ret"])
@@ -93,8 +100,6 @@ def build(ivol_dir, volume_dir=None, out: str | Path = DEFAULT_EXTERNAL_DIR, exc
             raise ValueError(f"{paths[k].name}: 날짜가 DailyReturn과 다릅니다.")
     traded = None
     if exclude_nontrading:
-        if volume_dir is None:
-            raise ValueError("exclude_nontrading=True 이면 거래량 폴더(--volume, 공유용1)가 필요합니다.")
         _, vol = read_dataguide_sheet(Path(volume_dir) / "CumulativeVolume.xlsx")
         traded = vol.reindex(index=ret.index, columns=ret.columns) > 0
     long = monthly_ivol(ret, series["mkt"], series["smb"], series["hml"], series["rf"], traded)
@@ -104,6 +109,8 @@ def build(ivol_dir, volume_dir=None, out: str | Path = DEFAULT_EXTERNAL_DIR, exc
     src = list(paths.values()) + ([Path(volume_dir) / "CumulativeVolume.xlsx"] if traded is not None else [])
     meta = {"rule": "월별 일별 FF3 OLS(상수항) 잔차 표본표준편차, 최소 15일, % -> 소수, Rf=(금리/100)/252, 월 m -> t=m+1",
             "exclude_nontrading_days": exclude_nontrading, "min_obs": MIN_OBS,
+            "decision": ("확정 규칙(2026-11-12 경영 팀 합의): 거래량 0인 날 제외, 15일 미만 결측" if exclude_nontrading
+                         else "비교용 실행: 거래량 0인 날 포함(경영 팀 원 코드 재현), 확정 규칙 아님"),
             "rf_source_item": metas["rf"]["아이템명"], "series": metas,
             "months": [long["date"].min(), long["date"].max()], "rows": int(len(long)),
             "source_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in src}}
@@ -118,7 +125,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("ivol_dir")
     ap.add_argument("--volume", default=None, help="CumulativeVolume.xlsx 가 있는 폴더(공유용1)")
-    ap.add_argument("--keep-nontrading", action="store_true", help="거래량 0인 날도 회귀에 포함(경영 팀 원 코드와 동일)")
+    ap.add_argument("--keep-nontrading", action="store_true",
+                    help="비교용: 거래량 0인 날도 회귀에 포함(경영 팀 원 코드 재현). 확정 규칙 아님")
     ap.add_argument("--out", default=DEFAULT_EXTERNAL_DIR)
     a = ap.parse_args(argv)
     build(a.ivol_dir, a.volume, a.out, exclude_nontrading=not a.keep_nontrading)

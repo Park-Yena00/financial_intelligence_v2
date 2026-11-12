@@ -51,6 +51,12 @@ class TestIvol(unittest.TestCase):
         self.assertTrue(np.isnan(f.iloc[0]))
         self.assertAlmostEqual(f.iloc[1], 0.02)
 
+    def test_default_rule_requires_volume(self):
+        """확정 규칙(2026-11-12): 거래량 0인 날 제외가 기본이며, 거래량 자료 없이는 실행되지 않는다."""
+        from src.ingest.ivol_build import build
+        with self.assertRaises(ValueError):
+            build("없는_폴더", volume_dir=None)
+
 
 if __name__ == "__main__":
     unittest.main()

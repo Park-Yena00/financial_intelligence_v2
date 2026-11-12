@@ -48,7 +48,7 @@ for spec in [
                description="DataGuide 52주 로그베타 그대로 사용 (월말 m -> t=m+1). 본 연구 Beta 팩터(교수님 확인)"),
     # 2026-11-11 추가 (경영 팀 제안, 중간보고서에서는 Turnover 통제 시 비유의로 제외했던 팩터)
     FactorSpec("IVOL", -1, "ivol", ("ivol_monthly",),
-               description="고유변동성: 월 m 일별 FF3 회귀 잔차 표준편차(최소 15 거래일) -> t=m+1"),
+               description="고유변동성: 월 m 일별 FF3 회귀 잔차 표준편차(거래량>0인 날만, 최소 15일, 미달 결측) -> t=m+1"),
     FactorSpec("IR_EXP", -1, "macro", ("macro",), group="macro", description="ΔCD91_{t-1} × β"),
     FactorSpec("FX_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnFX_{t-1} × β"),
     FactorSpec("OIL_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnWTI_{t-1} × β"),
