@@ -290,7 +290,8 @@ def hand_check_macro(feat, panel, macro, n: int = 40, seed: int = 2) -> pd.DataF
     return pd.DataFrame(rows)
 
 
-def hand_check_ivol(feat, ivol_dir: str, cache_dir: str, n: int = 40, seed: int = 3) -> pd.DataFrame:
+def hand_check_ivol(feat, ivol_dir: str, cache_dir: str, n: int = 40, seed: int = 3,
+                    external_dir: str = "data/external/standard") -> pd.DataFrame:
     """IVOL 독립 재계산: DataGuide 원본 엑셀에서 월 m=t−1 일별 자료를 다시 읽어 정규방정식으로 FF3 회귀.
 
     파이프라인(np.linalg.lstsq)과 다른 풀이(np.linalg.solve(X'X, X'y))를 쓴다. 거래량 0인 날은 제외(원본 캐시).
@@ -299,6 +300,13 @@ def hand_check_ivol(feat, ivol_dir: str, cache_dir: str, n: int = 40, seed: int 
     d = Path(ivol_dir)
     _, R = read_dataguide_sheet(d / "DailyReturn.xlsx")
     s = {k: read_dataguide_sheet(d / f"{k}.xlsx")[1].iloc[:, 0] for k in ("KospiReturn", "smb", "hml", "cd")}
+    # 표준 파일이 어떤 무위험수익률로 만들어졌는지 확인: 손계산은 ivol 폴더의 cd.xlsx(CD 91일물)로 한다
+    meta_p = Path(external_dir) / "ivol_monthly.meta.json"
+    if meta_p.exists():
+        import json
+        rf_file = json.loads(meta_p.read_text()).get("rf_file", "cd.xlsx")
+        if rf_file != "cd.xlsx":
+            raise ValueError(f"ivol_monthly.csv 가 {rf_file} 로 만들어졌습니다. 손계산 기준(cd.xlsx)과 다릅니다.")
     V = pd.read_pickle(Path(cache_dir) / "CumulativeVolume.pkl").reindex(index=R.index, columns=R.columns)
     cand = feat[(feat["period"] == "train") & feat["target"].notna() & feat[BASE_PREFIX + "IVOL"].notna()]
     rows = cand.iloc[np.random.default_rng(seed).choice(len(cand), size=min(n, len(cand)), replace=False)]
@@ -363,7 +371,7 @@ def run_audit(raw_dir="data/raw", external_dir="data/external/standard", cache_d
     if ext.macro is not None and any(f in factors for f in ("IR_EXP", "FX_EXP", "OIL_EXP")):
         hc = pd.concat([hc, hand_check_macro(feat, panel, ext.macro, n=n_hand)], ignore_index=True)
     if ivol_dir and "IVOL" in factors:
-        hc = pd.concat([hc, hand_check_ivol(feat, ivol_dir, cache_dir, n=n_hand)], ignore_index=True)
+        hc = pd.concat([hc, hand_check_ivol(feat, ivol_dir, cache_dir, n=n_hand, external_dir=external_dir)], ignore_index=True)
     rep["hand_check"] = {"n_checks": int(len(hc)), "n_mismatch": int((~hc["match"]).sum()),
                          "by_factor": hc.groupby("factor")["match"].agg(["count", "sum"]).to_dict("index")}
 

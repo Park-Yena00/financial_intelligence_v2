@@ -6,8 +6,10 @@
 - DailyReturn.xlsx : 종목별 일별 수정주가수익률(%)       S41000170F
 - KospiReturn.xlsx : KOSPI 일별 수익률(%)                 I.001
 - smb.xlsx, hml.xlsx: DataGuide 2x3 SMB·HML 일별 수익률(%) 3FM.2B3.SMB / HML
-- cd.xlsx          : 91일물 금리(연 %) — 원본 아이템명은 '시장금리:CP(91일)'(회귀식 문서는 CD 91일물).
-                     CD 91일물로 교체 예정(2026-11-12 결정): CD 일별 자료를 같은 파일명(cd.xlsx)으로 받아 재실행
+- cd.xlsx          : 무위험수익률, CD 91일물 유통수익률(연 %) E11.02.003.005 '시장금리:CD유통수익률(91)(%)'
+                     (2026-11-12 교체. 회귀식 문서 기준과 일치. 아이템명에 'CD'가 없으면 중단)
+  참고: cd_CP91_기존.xlsx = 11/11~11/12 결과에 쓴 CP(91일) E11.02.003.017. 재현·비교용으로 보관
+        (python -m src.ingest.ivol_build <ivol 폴더> --volume <공유용1> --rf-file cd_CP91_기존.xlsx --allow-non-cd --out <다른 폴더>)
 - (선택) CumulativeVolume.xlsx(공유용1): 거래량 0인 날(거래정지)을 회귀에서 제외하는 데 사용
 
 계산 (월 m, 종목 i)
@@ -42,13 +44,23 @@ from src.ingest.standard import DEFAULT_EXTERNAL_DIR, save_standard
 MIN_OBS = 15
 DAYS_PER_YEAR = 252
 FILES = {"ret": "DailyReturn", "mkt": "KospiReturn", "smb": "smb", "hml": "hml", "rf": "cd"}
+RF_FILE = "cd.xlsx"
+RF_REQUIRED = "CD"   # 무위험수익률 아이템명에 반드시 포함 (2026-11-12 결정: CD 91일물)
+
+
+def check_rf_item(item_name: str, allow_non_cd: bool = False) -> None:
+    """무위험수익률 아이템이 CD인지 확인한다. CP 등 다른 금리가 들어오면 조용히 쓰이지 않도록 중단."""
+    if RF_REQUIRED not in item_name and not allow_non_cd:
+        raise ValueError(f"무위험수익률 아이템이 CD가 아닙니다: '{item_name}'. 확정 기준은 CD 91일물입니다. "
+                         "비교·재현용이면 --allow-non-cd 를 쓰고 --out 을 표준 폴더가 아닌 곳으로 지정하세요.")
 
 
 def _series(path) -> tuple[pd.Series, dict]:
     meta, df = read_dataguide_sheet(path)
     if df.shape[1] != 1:
         raise ValueError(f"{path}: 단일 시계열이어야 합니다 (열 {df.shape[1]}개).")
-    return df.iloc[:, 0], {"코드": str(meta["코드"][0]), "아이템명": str(meta["아이템명"][0])}
+    return df.iloc[:, 0], {"코드": str(meta["코드"][0]), "아이템코드": str(meta["아이템코드"][0]),
+                           "아이템명": str(meta["아이템명"][0])}
 
 
 def monthly_ivol(ret_pct: pd.DataFrame, mkt_pct: pd.Series, smb_pct: pd.Series, hml_pct: pd.Series,
@@ -87,18 +99,20 @@ def monthly_ivol(ret_pct: pd.DataFrame, mkt_pct: pd.Series, smb_pct: pd.Series, 
 
 
 def build(ivol_dir, volume_dir=None, out: str | Path = DEFAULT_EXTERNAL_DIR, exclude_nontrading: bool = True,
-          verbose: bool = True) -> dict:
+          verbose: bool = True, rf_file: str = RF_FILE, allow_non_cd: bool = False) -> dict:
     if exclude_nontrading and volume_dir is None:
         raise ValueError("확정 규칙(거래량 0인 날 제외)에는 거래량 폴더(--volume, 공유용1)가 필요합니다. "
                          "경영 팀 원 코드 재현(비교용)만 하려면 --keep-nontrading 을 쓰세요.")
     d = Path(ivol_dir)
     paths = {k: d / f"{v}.xlsx" for k, v in FILES.items()}
+    paths["rf"] = d / rf_file
     _, ret = read_dataguide_sheet(paths["ret"])
     series, metas = {}, {}
     for k in ("mkt", "smb", "hml", "rf"):
         series[k], metas[k] = _series(paths[k])
         if not series[k].index.equals(ret.index):
             raise ValueError(f"{paths[k].name}: 날짜가 DailyReturn과 다릅니다.")
+    check_rf_item(metas["rf"]["아이템명"], allow_non_cd)
     traded = None
     if exclude_nontrading:
         _, vol = read_dataguide_sheet(Path(volume_dir) / "CumulativeVolume.xlsx")
@@ -112,12 +126,14 @@ def build(ivol_dir, volume_dir=None, out: str | Path = DEFAULT_EXTERNAL_DIR, exc
             "exclude_nontrading_days": exclude_nontrading, "min_obs": MIN_OBS,
             "decision": ("확정 규칙(2026-11-12 경영 팀 합의): 거래량 0인 날 제외, 15일 미만 결측" if exclude_nontrading
                          else "비교용 실행: 거래량 0인 날 포함(경영 팀 원 코드 재현), 확정 규칙 아님"),
-            "rf_source_item": metas["rf"]["아이템명"], "series": metas,
+            "rf_source_item": metas["rf"]["아이템명"], "rf_source_code": metas["rf"]["아이템코드"],
+            "rf_file": paths["rf"].name, "series": metas,
             "months": [long["date"].min(), long["date"].max()], "rows": int(len(long)),
             "source_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in src}}
     (std / "ivol_monthly.meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
     if verbose:
-        print(json.dumps({k: meta[k] for k in ("months", "rows", "rf_source_item", "exclude_nontrading_days")},
+        print(json.dumps({k: meta[k] for k in ("months", "rows", "rf_file", "rf_source_item", "rf_source_code",
+                                                    "exclude_nontrading_days")},
                          ensure_ascii=False))
     return meta
 
@@ -128,9 +144,15 @@ def main(argv=None):
     ap.add_argument("--volume", default=None, help="CumulativeVolume.xlsx 가 있는 폴더(공유용1)")
     ap.add_argument("--keep-nontrading", action="store_true",
                     help="비교용: 거래량 0인 날도 회귀에 포함(경영 팀 원 코드 재현). 확정 규칙 아님")
+    ap.add_argument("--rf-file", default=RF_FILE, help="무위험수익률 파일명(기본 cd.xlsx = CD 91일물)")
+    ap.add_argument("--allow-non-cd", action="store_true",
+                    help="비교·재현용: CD가 아닌 금리(예: cd_CP91_기존.xlsx) 허용. --out 을 다른 폴더로 지정할 것")
     ap.add_argument("--out", default=DEFAULT_EXTERNAL_DIR)
     a = ap.parse_args(argv)
-    build(a.ivol_dir, a.volume, a.out, exclude_nontrading=not a.keep_nontrading)
+    if a.allow_non_cd and Path(a.out).resolve() == Path(DEFAULT_EXTERNAL_DIR).resolve():
+        raise SystemExit("--allow-non-cd 결과는 표준 폴더(data/external/standard)에 쓸 수 없습니다. --out 을 지정하세요.")
+    build(a.ivol_dir, a.volume, a.out, exclude_nontrading=not a.keep_nontrading, rf_file=a.rf_file,
+          allow_non_cd=a.allow_non_cd)
 
 
 if __name__ == "__main__":

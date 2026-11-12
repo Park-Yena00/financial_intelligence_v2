@@ -57,6 +57,14 @@ class TestIvol(unittest.TestCase):
         with self.assertRaises(ValueError):
             build("없는_폴더", volume_dir=None)
 
+    def test_rf_must_be_cd(self):
+        """확정 기준(2026-11-12): 무위험수익률은 CD 91일물. CP 등은 비교용 플래그 없이는 중단."""
+        from src.ingest.ivol_build import check_rf_item
+        check_rf_item("시장금리:CD유통수익률(91)(%)")
+        with self.assertRaises(ValueError):
+            check_rf_item("시장금리:CP(91일)(%)")
+        check_rf_item("시장금리:CP(91일)(%)", allow_non_cd=True)
+
 
 if __name__ == "__main__":
     unittest.main()
