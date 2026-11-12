@@ -4,6 +4,10 @@
 - 1단계(학습기간 적합성): 공통 Validation 2018-01~2021-12 에서 학습창만 바꿔 비교
     1A 2001-01~2017-12 (전체), 1B 2015-07~2017-12 (가격제한폭 확대 이후),
     1C 2001-01~2015-06 (확대 이전만; '최근성' vs '표본 크기' 분리용 통제)
+- 1단계 본 판정(2026-11-12 재설계): Expanding walk-forward. 2018·2019·2020·2021년을 매년 다시 학습해 예측
+    wf_1A: 2001-01 ~ (Y−1)-12 / wf_1B: 2015-07 ~ (Y−1)-12 / wf_1C: 2001-01 ~ 2015-06 (고정 통제)
+    네 해의 월별 IC(48개월)를 이어 붙여 비열등성을 판정한다(src.noninferiority).
+  window_1A/1B/1C(단일 Fold, 1회 학습)는 11/12 결정으로 판정에서 제외했다(walk-forward 2018년과 같은 학습창).
 - 어떤 fold도 warmup(2000)을 학습에 쓰거나 test(2022~)를 건드리지 않는다.
 """
 from __future__ import annotations
@@ -53,6 +57,24 @@ EXPERIMENTS: dict[str, list[Fold]] = {
     "window_1C": [Fold("1C", "2001-01", "2015-06", "2018-01", "2021-12")],
     "3fold_from_2015_07": expanding_folds("2015-07"),
 }
+
+
+WF_YEARS = (2018, 2019, 2020, 2021)
+WF_START = {"1A": "2001-01", "1B": "2015-07", "1C": "2001-01"}
+
+
+def walk_forward_folds(window: str, years=WF_YEARS) -> list[Fold]:
+    """1단계 walk-forward. 1A·1B는 예측 연도 직전 12월까지 확장, 1C는 2015-06에서 고정."""
+    if window not in WF_START:
+        raise KeyError(f"알 수 없는 학습창: {window}")
+    out = []
+    for y in years:
+        end = "2015-06" if window == "1C" else f"{y - 1}-12"
+        out.append(Fold(f"wf{y}", WF_START[window], end, f"{y}-01", f"{y}-12"))
+    return out
+
+
+EXPERIMENTS.update({f"wf_{w}": walk_forward_folds(w) for w in WF_START})
 
 
 def get_folds(experiment: str) -> list[Fold]:

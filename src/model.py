@@ -2,8 +2,17 @@
 
 모든 학습 기반 전처리(결측 대체, 표준화)는 sklearn Pipeline 안에서 fold의 Train으로만 적합된다.
 - Rank 입력: 결측 -> 범위 중앙(중립값). 학습 통계를 쓰지 않는다.
-- Raw 입력 : 결측 -> fold Train 중앙값(DRAFT), 선형·MLP는 fold Train 기준 표준화.
+- Raw 입력 : 결측 -> fold Train 중앙값(확정 11/12), 선형·MLP는 fold Train 기준 표준화.
 하이퍼파라미터 기본값은 탐색 전 초안이며 탐색 규칙은 Validation 확인 전에 확정한다.
+
+난수 관련 확정 규칙 (2026-11-12, 1단계 재설계 결정 2·5, docs/PIPELINE.md 사전 확정 기록)
+- MLP: 시드 MLP_SEEDS(0~4) 5개로 각각 학습하고 예측을 평균한 값을 MLP 예측으로 쓴다(main._fit_predict).
+       모든 학습창·Fold·연도에 같은 시드를 쓴다. 시드별 예측·IC는 참고로 함께 저장한다.
+- GBRT: 조기 종료(early_stopping)를 끄고 트리 200개로 고정한다. sklearn 기본('auto')은 학습 자료가 1만 행을
+        넘으면 학습 자료의 10%를 무작위로 떼어 조기 종료하므로, 시드에 따라 트리 수가 달라지고(1B 33~102개)
+        중간보고서의 "무작위 검증이나 Early Stopping으로 시간순 검증 원칙을 위반하지 않는다"에 어긋난다.
+        조기 종료를 끄면 난수를 쓰지 않아 결과가 시드와 무관하다(random_state=0 기록).
+- RF(참고): random_state=0 고정.
 """
 from __future__ import annotations
 
@@ -20,13 +29,14 @@ from sklearn.preprocessing import StandardScaler
 from src.config import DEFAULT_CONFIG, PipelineConfig
 from src.schema import RANK_PREFIX
 
-DEFAULT_PARAMS = {   # DRAFT: 탐색 전 기본값
+DEFAULT_PARAMS = {   # 확정(2026-11-12): 탐색 없이 이 값 사용 (한계로 기록)
     "ridge": {"alpha": 1.0},
-    "gbrt": {"max_iter": 200, "learning_rate": 0.05, "max_depth": 3, "random_state": 0},
+    "gbrt": {"max_iter": 200, "learning_rate": 0.05, "max_depth": 3, "early_stopping": False, "random_state": 0},
     "rf": {"n_estimators": 300, "max_depth": 6, "min_samples_leaf": 200, "n_jobs": -1, "random_state": 0},
     "mlp": {"hidden_layer_sizes": (32, 16), "alpha": 1e-3, "max_iter": 200, "random_state": 0},
 }
 MODEL_NAMES = ["rank_average", *DEFAULT_PARAMS]
+MLP_SEEDS = (0, 1, 2, 3, 4)   # 확정(2026-11-12): MLP는 이 시드들의 예측 평균
 
 
 def rank_average_score(X_rank: pd.DataFrame, signs: dict[str, int] | None = None,

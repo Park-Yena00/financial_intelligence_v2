@@ -96,41 +96,62 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 
 | 항목 | 초안 | 확정 값 | 확정일 |
 |---|---|---|---|
-| winsorize 분위 | 1% / 99% | | |
-| Rank 범위·결측 | [-0.5, 0.5], 결측 0 | | |
-| Raw 결측 대체 | fold Train 중앙값 | | |
-| 결측 지시변수 | 미사용 | | |
-| 공시일 대체 지연 | 분기 45일 / 연간 90일 | | |
-| 재무값 최대 경과 | 18개월 | | |
-| 자본 ≤ 0 | NaN | | |
-| 연결/별도 | 연결 우선 | | |
-| Beta 추정창 | 12개월, 최소 120일 | | |
-| 거시 민감도 추정창 | 60개월, 최소 36개월 | | |
-| MAX 근사 허용오차 | 0.5%p | | |
-| IC 최소 종목 수 | 30 | | |
-| Rank Average 결측 | 중립값 0으로 채워 평균 | | |
-| Beta·거시 β의 Validation 중 월별 갱신 | 허용(직전 월까지 자료로 매월 재추정) | | |
-| 하이퍼파라미터·탐색 규칙 | model.DEFAULT_PARAMS | | |
+| winsorize 분위 | 1% / 99% | 월별 1% / 99% (Raw 입력만) | 2026-11-12 |
+| Rank 범위·결측 | [-0.5, 0.5], 결측 0 | 같음 | 2026-11-12 |
+| Raw 결측 대체 | fold Train 중앙값 | 같음 (Ridge·MLP는 fold Train 기준 표준화) | 2026-11-12 |
+| 결측 지시변수 | 미사용 | 같음 | 2026-11-12 |
+| 공시일 대체 지연 | 분기 45일 / 연간 90일 | 같음 | 2026-11-12 |
+| 재무값 최대 경과 | 18개월 | 같음 | 2026-11-12 |
+| 자본 ≤ 0 | NaN | 같음 | 2026-11-12 |
+| 연결/별도 | 연결 우선 | **주재무제표**(DataGuide 주재무제표 기준 NI·EquityAll, 11/11 재추출) | 2026-11-12 |
+| Beta 추정창 | 12개월, 최소 120일 | **해당 없음: DataGuide 52주 로그베타(BETA_DG)를 그대로 사용**(교수님 확인). 직접 계산 BETA는 실행하지 않음 | 2026-11-12 |
+| 거시 민감도 추정창 | 60개월, 최소 36개월 | 같음 (단일 회귀) | 2026-11-12 |
+| MAX 근사 허용오차 | 0.5%p | 해당 없음: DataGuide 상하한가 가격으로 판정(근사 미사용) | 2026-11-12 |
+| Turnover·MAX 최소 거래일 | 10일 | 같음 | 2026-11-12 |
+| IC 최소 종목 수 | 30 | 같음 | 2026-11-12 |
+| Rank Average 결측 | 중립값 0으로 채워 평균 | 같음 | 2026-11-12 |
+| Beta·거시 β의 Validation 중 월별 갱신 | 허용(직전 월까지 자료로 매월 재추정) | 같음 (BETA_DG는 DataGuide 월말 값) | 2026-11-12 |
+| 하이퍼파라미터·탐색 규칙 | model.DEFAULT_PARAMS | **DEFAULT_PARAMS, 탐색 없음**(한계로 기록). Ridge α=1 / GBRT 트리 200·학습률 0.05·깊이 3 / RF 300·깊이 6·잎 200 / MLP (32,16)·α 1e-3·반복 200 | 2026-11-12 |
+| **학습 Target** | Rank / Return 비교 | **Rank Target.** 중간보고서 규칙(같은 Ridge, Target만 변경, IC 비교). 16개 팩터: Rank 입력 0.0912 vs Return 0.0821, Raw 입력 0.0927 vs 0.0484. Return Target 참고 실행은 이후 하지 않음 | 2026-11-12 |
+| **입력 표현** | Raw / Rank | **판정·모델 비교는 Rank 표현.** Ridge Raw는 참고(3-Fold·walk-forward). 근거: `팀08_1단계_Target·입력표현_채택판단_2026-11-12.md` | 2026-11-12 |
+| **MLP 시드** | 시드 0 하나 | **시드 0~4(5개)로 각각 학습, 예측 평균 후 IC**(`model.MLP_SEEDS`). 1A·1B·1C·모든 Fold·연도에 같은 시드. 시드별 IC는 참고 키 `mlp#s<k>`로 저장 | 2026-11-12 |
+| **GBRT 조기 종료** | sklearn 기본('auto': 학습 자료 1만 행 초과 시 10% 무작위 분할로 조기 종료) | **끔(early_stopping=False), 트리 200개 고정.** 시드에 따라 트리 수가 달라지고(1B 33~102개) 중간보고서의 "무작위 검증이나 Early Stopping으로 시간순 검증 원칙을 위반하지 않는다"에 어긋나므로. 난수를 쓰지 않아 시드 무관(random_state=0 기록) | 2026-11-12 |
+| **RF 시드** (참고 모델) | 0 | 0 고정 | 2026-11-12 |
 | IVOL 추정 표본 | 월 m의 일별 자료 중 그 종목의 거래량 > 0인 날만. 요인 자료·다른 날은 그대로 | 같음 | 2026-11-12 (경영 팀 합의) |
 | IVOL 최소 관측일 | 15일, 미달 시 결측(거래정지가 길었던 종목·월) | 같음 | 2026-11-12 (경영 팀 합의) |
 | IVOL 가설 부호 | 음(−) | 같음 | 2026-11-12 |
 | IVOL 무위험수익률 | CD 91일물 유통수익률(일별, 연 %), DataGuide E11.02.003.005, 파일 `cd.xlsx`. Rf,d = (금리/100)/252. 아이템명에 'CD'가 없으면 빌드 중단 | 같음 | 2026-11-12 (CP에서 교체) |
 | 1단계 재시작 팩터 집합 | 16개: REV, MOM3, MOM6, MOM12-2, MOM12-6, SIZE, B/M, E/P, ROE, TURNOVER, MAX, BETA_DG, IVOL, IR·FX·OIL_EXP (보조 UP/DOWN_LHR, MOM3_S·MOM6_S 제외) | 같음 | 2026-11-12 |
 
-### 1단계 판정 규칙 (2026-11-10 기록)
+### 1단계 판정 규칙 (2026-11-10 기록, 2026-11-12 재설계 반영)
 
 | 항목 | 규칙 | 상태 |
 |---|---|---|
 | Rank Average 하한선 | 3-Fold(2010~2021, 144개월) 통합 월평균 IC. 이 값 이하인 모델은 배제(점추정 기준) | 적용 |
-| Ridge 선형 기준선 | 같은 Ridge·같은 Target(Rank Target, 아래 ④와 일치)에서 Raw/Rank 표현을 바꿔 3-Fold 통합 월평균 IC가 높은 쪽. Return Target 결과는 참고 보고 | 적용 |
+| Ridge 선형 기준선 | 같은 Ridge·같은 Target(Rank Target, 아래 ④와 일치)에서 Raw/Rank 표현을 바꿔 비교. **11/12 변경: 판정·모델 비교의 기준선은 Ridge Rank, Ridge Raw는 참고**(아래 관문 조건). Return Target 참고 실행은 하지 않음(Target 채택 완료) | 변경(11/12) |
 | Rank 표현이 기준선에서 지면 | ~~이후 단계 중단, 진행 사항 보고 후 팀 결정~~ **11/12 변경: Rank 표현이 유의하게(단측 NW t ≤ −1.645) 질 때만 중단, 보고 후 팀 결정.** 그 외에는 Ridge Rank를 기준선으로, Ridge Raw를 참고로 보고 | 변경(11/12) |
 | ① 허용 하락폭 δ | **0.015 IC로 확정(2026-11-11, 0.02에서 변경).** 사유: 0.02는 GBRT의 선형 기준선 대비 개선폭(0.0151)보다 커 경제적으로 넓음. 0.015는 그 개선폭과 같은 크기이고, 두 방식이 같을 때의 하한(약 −1.645×0.009=−0.0148)을 통과할 수 있는 최소값. 0.01은 같은 성능도 통과 불가(사실상 우월성 검정). 단일 Fold 결과 확인 후 변경했으나 결론(일부 통과: Ridge·GBRT)은 변경 전후 같음. walk-forward 전 확정, 이후 변경 금지. 0.02·0.01은 민감도로 보고 | 확정 |
-| ② 신뢰구간 | d_t = IC_1B,t − IC_1A,t, Newey-West lag 3, 단측 95% 하한 = 평균 − 1.645×SE. 하한 > −δ 이면 비열등. 하한 > 0 이면 우월(참고) | 기록(미실행) |
-| ③ 결측 월 | IC 미정의 월은 두 창 공통 월에서 제외 | 기록(미실행) |
-| ④ 대표 모델·조건 | Ridge·GBRT·MLP, Rank 표현·Rank Target 고정, 하이퍼파라미터 DEFAULT_PARAMS | 기록(미실행) |
-| ⑤ 판정 | 전부 통과 → 2015-07 확정 / 일부 통과 → 통과 모델군만 적용, 나머지는 1A 병행 보고 / 전부 실패 → 1A 유지, 2단계 재검토 | 기록(미실행) |
-| 범위 | 현재 1A·1B·1C는 단일 Fold(2017-12까지 1회 학습 → 2018~2021). walk-forward 전 예비 판정으로만 표기. 1C는 참고 | 기록(미실행) |
-| walk-forward 참고 실행 | 선형 기준선이 Ridge Rank로 정해졌지만 Raw와 차이가 0.0003(t 0.10)으로 사실상 동점이므로, walk-forward에서 **Ridge Raw(Rank Target)도 1A·1B·1C로 함께 실행해 참고 보고**한다. 판정은 ④의 대표 모델(Ridge Rank·GBRT·MLP)로만 한다 (2026-11-11 추가) | 계획 |
+| ② 신뢰구간 | d_t = IC_1B,t − IC_1A,t, Newey-West lag 3, 단측 95% 하한 = 평균 − 1.645×SE. 하한 > −δ 이면 비열등. 하한 > 0 이면 우월(참고) | 확정 |
+| ③ 결측 월 | IC 미정의 월은 두 창 공통 월에서 제외 | 확정 |
+| ④ 대표 모델·조건 | Ridge·GBRT·MLP, Rank 표현·Rank Target 고정, 하이퍼파라미터 DEFAULT_PARAMS. **11/12 추가: MLP는 시드 0~4 예측 평균(`mlp|rank|rank`), GBRT는 조기 종료 없이 트리 200개.** 판정 키: `ridge|rank|rank`, `gbrt|rank|rank`, `mlp|rank|rank` (`src.noninferiority.JUDGE_MODELS`) | 확정(11/12) |
+| ⑤ 판정 | 전부 통과 → 2015-07 확정 / 일부 통과 → 통과 모델군만 적용, 나머지는 1A 병행 보고 / 전부 실패 → 1A 유지, 2단계 재검토 (`src.noninferiority.conclusion`) | 확정 |
+| 범위 | **11/12 변경: 본 판정은 walk-forward**(`wf_1A`·`wf_1B`·`wf_1C`). 2018·2019·2020·2021년을 매년 다시 학습해 예측하고 48개월 월별 IC로 판정. 1A·1B는 예측 연도 직전 12월까지 확장, 1C는 2001-01~2015-06 고정(통제, 참고). 단일 Fold(`window_*`)는 판정에서 제외(walk-forward 2018년과 같은 학습창) | 확정(11/12) |
+| walk-forward 참고 실행 | 선형 기준선이 Ridge Rank로 정해졌지만 Raw와 차이가 0.0003(t 0.10)으로 사실상 동점이므로, walk-forward에서 **Ridge Raw(Rank Target)도 1A·1B·1C로 함께 실행해 참고 보고**한다. 판정은 ④의 대표 모델(Ridge Rank·GBRT·MLP)로만 한다 (2026-11-11 추가). 11/12: Raw가 IVOL 꼬리 정보를 쓰는 선형 모델이라, 입력 표현에 따라 학습기간 결론이 달라지는지 확인하는 역할 | 확정 |
+
+#### 1단계 실행 순서 (2026-11-12 재설계, 근거 `팀08_1단계_재설계안_2026-11-12.md`)
+
+| 단계 | 내용 | 명령 (요지) |
+|---|---|---|
+| S0 | 사전 확정 기록 완료 (위 표) | — |
+| S1 | 코드 준비: walk-forward 실험, MLP 시드 평균, 판정·관문 함수, 테스트 | `python -m unittest` |
+| S2 | 새 환경·입력 해시 대조, Test CSV 미복사 | — |
+| S3 | 데이터 점검 3회: 테스트·빌드(DataGuide·거시·IVOL)·식별자 대조·감사 / 16개 팩터 확보율 / 재빌드 동일성·반복 실행 | `python -m src.ingest.dataguide_build …`, `macro_csv`, `ivol_build <ivol> --volume <공유용1>`, `python -m src.audit --ivol-dir <ivol>` |
+| S4 | 3-Fold 모델 확인 (Rank Target): 하한선, Ridge Rank·Raw, GBRT, RF(참고), MLP(시드 5개) → Step 5 관문 | `python main.py --experiment 3fold --models rank_average,ridge,gbrt,rf,mlp --representations rank --target rank` + `--models ridge --representations raw --target rank`, `python -m src.noninferiority --gate <3fold 폴더>` |
+| S5 | walk-forward 1A·1B·1C: 판정 Ridge Rank·GBRT·MLP, 참고 Ridge Raw | `python main.py --experiment wf_1A --models ridge,gbrt,mlp --representations rank --target rank` (1B·1C 같음) + `--models ridge --representations raw` |
+| S6 | 비열등성 판정 (δ 0.015, 민감도 0.02·0.01), 연도별 d_t, 1C − 1A 참고 | `python -m src.noninferiority --a <wf_1A> --b <wf_1B> --by-year` |
+| S7 | 보고·점검 피드백·비정형 팀 인계 | — |
+
+제외한 것: 파서 수정 단계, 규칙 재정리 단계, 단일 Fold 1A·1B·1C, Return Target 참고 실행, 3fold_from_2015_07.
 
 **Step 5 결과와 팀 결정 (2026-11-10):** Rank Target에서 Ridge Raw 0.0846 > Rank 0.0830(차이 −0.0016, NW t −0.51, 유의하지 않음). 사전 규칙대로 **선형 기준선 = Ridge Raw(Rank Target)**. ④(Ridge·GBRT·MLP, Rank 표현·Rank Target)는 학습 기간 비교 조건이므로 유지. Ridge Raw로도 1A·1B를 참고 실행한다.
 

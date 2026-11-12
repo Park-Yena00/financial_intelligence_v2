@@ -3,7 +3,7 @@
 예시
   python main.py --demo                                   # 합성 데이터로 전체 흐름 확인
   python main.py                                          # data/raw (+ data/external/standard 있으면 사용)
-  python main.py --experiment window_1B --models rank_average,ridge
+  python main.py --experiment wf_1B --models ridge,gbrt,mlp --representations rank --target rank   # 1단계 walk-forward
   python main.py --factors REV,MOM3,MOM6,MOM12_2,MOM12_6,SIZE
   python main.py --target rank                            # Rank Target 학습 (평가는 동일하게 실제 수익률 IC)
   python main.py --final --confirm-test-access --train-start 2001-01   # 최종평가 단계에서만
@@ -34,7 +34,7 @@ from src.evaluation import calculate_monthly_ic, compare_ic, summarize_ic
 from src.factors import ExternalData, registry_table, signs
 from src.folds import get_folds
 from src.ingest.standard import DEFAULT_EXTERNAL_DIR, load_external
-from src.model import predict, rank_average_score, train_model
+from src.model import DEFAULT_PARAMS, MLP_SEEDS, predict, rank_average_score, train_model
 from src.pipeline import build_feature_table, split_final, split_fold
 from src.preprocess import feature_columns
 from src.reports import coverage_report, mapping_report
@@ -56,13 +56,18 @@ def _git_commit() -> str | None:
         return None
 
 
-def _fit_predict(model, rep, d, cols, sgn, config, target):
+def _fit_predict(model, rep, d, cols, sgn, config, target, mlp_seeds=MLP_SEEDS):
+    """(예측, {시드: 예측}). MLP는 시드별로 학습해 예측을 평균한다(2026-11-12 확정). 다른 모델은 시드별 결과 없음."""
     if model == "rank_average":
         center = (config.rank_low + config.rank_high) / 2
         return rank_average_score(d["X_valid"][[c for c in cols if c.startswith(RANK_PREFIX)]], sgn,
-                                  neutral=center).values
+                                  neutral=center).values, {}
+    if model == "mlp":
+        per = {s: predict(train_model(d["X_train"], d["y_train"], name=model, representation=rep, config=config,
+                                      params={"random_state": s}), d["X_valid"]) for s in mlp_seeds}
+        return np.mean(np.column_stack(list(per.values())), axis=1), per
     m = train_model(d["X_train"], d["y_train"], name=model, representation=rep, config=config)
-    return predict(m, d["X_valid"])
+    return predict(m, d["X_valid"]), {}
 
 
 def _load(args):
@@ -110,6 +115,7 @@ def run(args) -> Path:
 
     models = args.models.split(",")
     reps = args.representations.split(",")
+    seeds = tuple(int(s) for s in args.mlp_seeds.split(","))
     if args.final:
         train_start = args.train_start or "2001-01"
         units = [("final", lambda cols: split_final(feat, cols, train_start, "2021-12", args.target, config))]
@@ -133,17 +139,20 @@ def run(args) -> Path:
             for rep in (["rank"] if model == "rank_average" else reps):
                 cols = feature_columns(feat, rep, computed, with_missing_flags=config.add_missing_flags)
                 d = make(cols)
-                pred = _fit_predict(model, rep, d, cols, sgn, config, args.target)
+                pred, per_seed = _fit_predict(model, rep, d, cols, sgn, config, args.target, seeds)
                 key = f"{model}|{rep}" + ("" if model == "rank_average" else f"|{args.target}")
-                res = d["meta_valid"].assign(target=d["y_valid"].values, prediction=pred, fold=unit, model=key)
-                ic = calculate_monthly_ic(res, min_assets=config.ic_min_assets).assign(fold=unit, model=key)
-                preds.append(res)
-                ics.append(ic)
-                rows.append({"fold": unit, "model": key, "n_train": len(d["X_train"]),
-                             "n_eval_rows": len(d["X_valid"]), "n_eval_with_target": int(d["y_valid"].notna().sum()),
-                             **summarize_ic(ic)})
-                print(f"[{unit}] {key:26s} mean IC {rows[-1]['mean_ic']:+.4f} "
-                      f"(t_NW {rows[-1]['t_nw']:+.2f}, {rows[-1]['n_months']}개월)")
+                # MLP 시드별 결과는 참고용 키 'mlp#s<시드>|...' 로 함께 저장한다(판정은 시드 평균 'mlp|...').
+                for k, p_ in [(key, pred)] + [(f"mlp#s{s}|{rep}|{args.target}", v) for s, v in per_seed.items()]:
+                    res = d["meta_valid"].assign(target=d["y_valid"].values, prediction=p_, fold=unit, model=k)
+                    ic = calculate_monthly_ic(res, min_assets=config.ic_min_assets).assign(fold=unit, model=k)
+                    if k == key:
+                        preds.append(res)
+                    ics.append(ic)
+                    rows.append({"fold": unit, "model": k, "n_train": len(d["X_train"]),
+                                 "n_eval_rows": len(d["X_valid"]),
+                                 "n_eval_with_target": int(d["y_valid"].notna().sum()), **summarize_ic(ic)})
+                    print(f"[{unit}] {k:26s} mean IC {rows[-1]['mean_ic']:+.4f} "
+                          f"(t_NW {rows[-1]['t_nw']:+.2f}, {rows[-1]['n_months']}개월)")
 
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "summary.csv", index=False)
@@ -164,6 +173,7 @@ def run(args) -> Path:
         "mode": "final_test" if args.final else "validation", "experiment": args.experiment,
         "train_start": args.train_start, "target": args.target, "demo": args.demo, "created": stamp,
         "units": [u for u, _ in units], "models": models, "representations": reps,
+        "mlp_seeds": list(seeds), "model_params": DEFAULT_PARAMS,
         "factors_computed": computed, "factors_skipped": info.skipped, "notes": info.notes,
         "config": info.config, "git_commit": _git_commit(),
         "input_hashes": {} if args.demo else {**_hashes(Path(args.data_dir), "*.csv", args.final),
@@ -187,7 +197,7 @@ def parse_args(argv=None):
     ap.add_argument("--data-dir", default="data/raw")
     ap.add_argument("--external-dir", default=DEFAULT_EXTERNAL_DIR)
     ap.add_argument("--experiment", default="3fold",
-                    help="3fold | window_1A | window_1B | window_1C | 3fold_from_2015_07")
+                    help="3fold | wf_1A | wf_1B | wf_1C (1단계 walk-forward) | window_1A/1B/1C (단일 Fold, 판정 제외)")
     ap.add_argument("--factors", default=None, help="콤마 구분. 기본: 계산 가능한 확정 팩터 전부(aux 제외)")
     ap.add_argument("--models", default="rank_average,ridge", help="rank_average,ridge,gbrt,rf,mlp")
     ap.add_argument("--representations", default="raw,rank")
@@ -195,6 +205,8 @@ def parse_args(argv=None):
     ap.add_argument("--final", action="store_true", help="최종평가: train 전체 학습 후 Test 예측·평가")
     ap.add_argument("--confirm-test-access", action="store_true", help="--final 과 함께 필수")
     ap.add_argument("--train-start", default=None, help="--final 학습 시작월 (예: 1단계 결과가 1B면 2015-07)")
+    ap.add_argument("--mlp-seeds", default=",".join(map(str, MLP_SEEDS)),
+                    help="MLP 시드(콤마). 확정 규칙: 0,1,2,3,4 의 예측 평균")
     ap.add_argument("--out", default="outputs")
     ap.add_argument("--demo", action="store_true", help="합성 데이터로 실행")
     return ap.parse_args(argv)

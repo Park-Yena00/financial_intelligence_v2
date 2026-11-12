@@ -59,6 +59,7 @@
 | E1 | 3-Fold Expanding(2001~2009/2010~2013 …)이 보고서 표 2와 일치 | 테스트 || ✅ |
 | E2 | warmup(2000)은 학습·평가에 쓰지 않음 | `split_fold` || ✅ |
 | E3 | 1단계 학습창 1A/1B/1C 공통 Validation 2018~2021 | 실행 || ✅ |
+| E6 | 1단계 walk-forward(11/12 재설계): 2018~2021 매년 재학습, 1A·1B 직전 12월까지 확장, 1C 2015-06 고정, 세 창의 검증 월 동일, Test 미침범 | `tests/test_stage1_design.py` || ✅ 테스트 (실데이터 미실행) |
 | E4 | test는 `--final --confirm-test-access` 없이는 열리지 않음 | 테스트·audit || ✅ audit: feature 최대 2021-12, 외부자료 2021-12 이전 |
 | E5 | 최종평가에서 특성 결측 종목도 예측 생성 | `test_split_final_keeps_all_test_rows` || ✅ |
 
@@ -66,11 +67,14 @@
 | # | 항목 | 확인 | 결과 |
 |---|---|---|---|
 | F1 | 단일 Factor → Rank Average → Ridge → GBRT/RF/MLP 모두 실행 | 실행 || ✅ 6종 실행 |
-| F2 | Return Target / Rank Target 비교 가능 | 실행 || ✅ (Rank Target이 전 모델에서 우세) |
+| F2 | Return Target / Rank Target 비교 가능 | 실행 || ✅ (Rank Target이 전 모델에서 우세). **11/12 확정: Rank Target**(중간보고서 규칙, 16개 팩터 Ridge Rank 0.0912 vs 0.0821, Raw 0.0927 vs 0.0484). Return Target 참고 실행은 이후 제외 |
 | F3 | 월별 Spearman IC, 미정의 월은 사유와 함께 남김(0 처리 안 함) | 테스트·monthly_ic || ✅ 432개월 모두 정의 |
 | F4 | 같은 월 집합에서 모델 차이 Newey-West 검정 | `model_vs_rank_average.csv`, `src.compare runs` || ✅ |
 | F5 | 예측값 결측 0, 월별 유효 종목 수 | 실행 || ✅ 결측 0, 월 680~800종목 |
-| F6 | 하이퍼파라미터 탐색(Inner Validation) | 코드 || ❌ 미구현(규칙 미정) |
+| F6 | 하이퍼파라미터 탐색(Inner Validation) | 코드 || ➖ 11/12 결정: 탐색 없이 DEFAULT_PARAMS 사용(한계로 기록) |
+| F7 | MLP 시드 0~4 예측 평균, 모든 학습창에 같은 시드, 시드별 IC 참고 저장 | `tests/test_stage1_design.py` || ✅ 테스트 (11/12) |
+| F8 | GBRT 조기 종료 끔(트리 200개 고정) → 시드 무관, 중간보고서 'Early Stopping 금지' 원칙 준수 | `tests/test_stage1_design.py` || ✅ 테스트 (11/12). 이전 GBRT 수치는 조기 종료 켜진 상태였음 |
+| F9 | 판정 모델 키(Ridge·GBRT·MLP Rank·Rank)와 규칙 ⑤ 결론, Step 5 관문(단측 t ≤ −1.645) | `src.noninferiority`, 테스트 || ✅ 테스트 (11/12) |
 
 ## G. 재현성·운영
 | # | 항목 | 확인 | 결과 |
