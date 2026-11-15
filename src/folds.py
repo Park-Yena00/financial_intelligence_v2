@@ -75,6 +75,8 @@ def walk_forward_folds(window: str, years=WF_YEARS) -> list[Fold]:
 
 
 EXPERIMENTS.update({f"wf_{w}": walk_forward_folds(w) for w in WF_START})
+# 2026-11-15: Validation 길이별 강건성(V60)용 2017년 walk-forward (본 판정에는 쓰지 않음)
+EXPERIMENTS.update({f"wf2017_{w}": walk_forward_folds(w, years=(2017,)) for w in WF_START})
 
 
 def get_folds(experiment: str) -> list[Fold]:

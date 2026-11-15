@@ -21,6 +21,12 @@ class TestWalkForward(unittest.TestCase):
                 self.assertEqual(f.train_end, "2015-06" if w == "1C" else f"{y - 1}-12")
         self.assertTrue(all(f.valid_end <= "2021-12" for f in get_folds("wf_1A")))   # Test 미침범
 
+    def test_wf2017_robustness_folds(self):
+        for w, (start, end) in {"1A": ("2001-01", "2016-12"), "1B": ("2015-07", "2016-12"),
+                                "1C": ("2001-01", "2015-06")}.items():
+            (f,) = get_folds(f"wf2017_{w}")
+            self.assertEqual((f.train_start, f.train_end, f.valid_start, f.valid_end), (start, end, "2017-01", "2017-12"))
+
     def test_same_validation_months_across_windows(self):
         v = {w: [(f.valid_start, f.valid_end) for f in get_folds(f"wf_{w}")] for w in ("1A", "1B", "1C")}
         self.assertEqual(v["1A"], v["1B"])
