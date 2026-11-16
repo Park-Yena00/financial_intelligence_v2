@@ -104,7 +104,7 @@ def make_external(panel: pd.DataFrame, seed: int = 1, daily_start: str = "2000-0
         "asset_id": rng.choice(codes, n_disc),
         "available_at": (pd.Timestamp("2000-01-01") + pd.to_timedelta(rng.integers(0, 26 * 365, n_disc), "D"))
         .strftime("%Y-%m-%d"),
-        "score_name": rng.choice(["event", "risk_dict", "risk_llm"], n_disc),
+        "score_name": rng.choice(["event", "risk_dict", "disc"], n_disc),
         "value": rng.integers(0, 5, n_disc).astype(float),
     })
     ivol = pd.DataFrame([(m, c, abs(v)) for m in mon for c, v in zip(codes, rng.normal(0.02, 0.01, len(codes)))],

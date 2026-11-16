@@ -12,7 +12,7 @@
 | 6 | Beta 원천 | 부록 A2 Beta(일별 CD 차감 초과수익률)에 필요한 KOSPI 일별·CD91 없음 -> DataGuide 52주 로그베타를 BETA_DG로 대체 | **확정: BETA_DG 그대로 사용(교수님 확인, 2026-11-10)** |
 | 7 | Test 개봉 | `--final --confirm-test-access`로만 열림. 이번 점검에서 열지 않음 | 실행 담당·시점, 동결할 설정 목록 |
 | 8 | 팀 환경 | 개발·점검은 Python 3.13 / pandas 3.0. 팀 공통 3.11 / 2.2 미확인 | 팀원 1명 실행 확인 |
-| 9 | 2단계 연결부 | `disclosure_scores.csv`(asset_id, available_at=접수일, score_name, value) 형식과 '최근 12개월 최댓값' 집계로 DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 팩터가 자동 계산되도록 구현 | 집계 방식(최댓값·합·최근값), 시작월(2015-07), OpenDART 수집 담당 |
+| 9 | 2단계 연결부 | `disclosure_scores.csv`(asset_id, available_at=접수일, score_name, value) 형식과 '최근 12개월 최댓값' 집계로 DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 팩터가 자동 계산되도록 구현 | 집계 방식(최댓값·합·최근값), 시작월(2015-07), OpenDART 수집 담당<br>**11/16: 데사 팀 결정(0 = 고위험, 5 = 위험 신호 없음, TF-IDF·LR 기대점수, LLM 채점 안 함)에 따라 `DISC` 추가(최근 12개월 최솟값, 공시 없음 5, 부호 +), DISC_RISK_LLM 삭제. 집계 방식은 데사 팀 확인 대기** |
 | 10 | 4단계 분석 | 분석 방법 미정. `src/analysis.fama_macbeth`는 논의 없이 추가된 것이라 사용하지 않음 | 4단계 분석 방법 결정의 분리 원칙 |
 | 11 | 실행 시간 | 5개 모델 × Raw/Rank × 3-Fold 약 10분(RF·MLP가 대부분) | CI·리뷰에서 돌릴 기본 조합 |
 | 12 | 1단계 가설 문장 | 처음 가설은 우월성(최신 자료가 더 좋다), 판정은 비열등성(δ 0.015) | **결정(11/11): 주 가설을 비열등성으로 정정, 우월성은 부가 확인** |

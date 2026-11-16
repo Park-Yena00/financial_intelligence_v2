@@ -2,7 +2,7 @@
 
     r_{i,t} = a_t + Σ b_{k,t} x_{k,i,t} + Σ c_{j,t} (x_a × x_b)_{i,t} + e
 x 는 월별 횡단면 rank(가설 부호 정렬 안 함, [-0.5, 0.5]). 월별 계수의 평균과 Newey-West t.
-예) 단기반전 × 공시 위험: fama_macbeth(feat, ["REV", "DISC_RISK_LLM"], [("REV", "DISC_RISK_LLM")])
+예) 단기반전 × 공시 위험도: fama_macbeth(feat, ["REV", "DISC"], [("REV", "DISC")])
 """
 from __future__ import annotations
 

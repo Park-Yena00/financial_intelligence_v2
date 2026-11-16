@@ -217,9 +217,27 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 | `python -m src.compare runs <결과A> <결과B>` | 두 실행의 같은 모델 월별 IC 차이(같은 월, Newey-West) — 1단계 1A/1B/1C 비교 |
 | `python -m src.compare regime --split 2015-06` | 팩터별 IC를 가격제한폭 확대 전후로 비교 |
 | `src.analysis.fama_macbeth(feat, factors, interactions)` | 사용하지 않음: 팀 논의 없이 추가된 4단계 분석 후보. 4단계 방법은 팀에서 결정 |
-| `data/external/standard/disclosure_scores.csv` | 2단계 공시 점수 -> DISC_EVENT / DISC_RISK_DICT / DISC_RISK_LLM 자동 계산 |
+| `data/external/standard/disclosure_scores.csv` | 2단계 공시 점수 -> DISC / DISC_EVENT / DISC_RISK_DICT 자동 계산 (아래 '2단계 공시 팩터' 참고) |
 
 검토 항목 전체와 결과: `docs/REVIEW_CHECKLIST.md`, 팀 논의 사항: `docs/TEAM_DISCUSSION.md`
+
+### 2단계 공시 팩터 (2026-11-16, 데사 팀 결정 반영)
+
+데사(비정형) 팀이 정한 방법과 척도를 그대로 따른다. 정량 쪽이 바꾸지 않는다.
+
+| 항목 | 내용 | 결정 주체 |
+|---|---|---|
+| 방법 | 인간 라벨(평가자 2명) + 문자 n-gram(2,5) TF-IDF + 다중분류 로지스틱 회귀, 능동학습으로 추가 라벨. LLM은 수집 품질검사 보조만(위험도 판정·정답 생성 금지) | 데사 팀 확정 |
+| 척도 | **0 = 높은 위험, 5 = 뚜렷한 위험 신호 없음** (값이 클수록 안전) | 데사 팀 확정 |
+| 점수 값 | 기대점수 Σ k·P(k), 0~5 연속값 | 데사 팀 확정 |
+| 0벡터 등 유효 추정 불가 | NaN (위험도 0점과 구분) | 데사 팀 확정 |
+| 팩터 이름 / score_name | `DISC` / `disc` | 데사 팀 자료 명칭 |
+| 가설 부호 | **양(+)**: 점수가 높을수록(안전할수록) 다음 달 수익률이 높다 (= 위험이 높을수록 낮다) | 척도에서 도출 |
+| 기업-월 집계 | 최근 12개월 안 사용 가능 공시 중 **최솟값**(가장 위험한 값), 공시가 없으면 **5**, 창 안 값이 모두 NaN이면 NaN | DRAFT: 척도 방향에 맞춘 구현, 데사 팀 확인 대기 |
+| 삭제 | `DISC_RISK_LLM`(LLM 0~4 직접 채점) — 데사 팀 결정과 충돌 | 2026-11-16 |
+| 유지(참고) | `DISC_EVENT`, `DISC_RISK_DICT`: 클수록 위험, 최댓값·공시 없음 0, 부호 −. 사용 여부는 데사 팀 결정 | — |
+
+구현: `src/factors/disclosure.py`의 `DISCLOSURE_SPECS`(점수별 집계·채움값), 등록 `src/factors/__init__.py`, 테스트 `tests/test_review_fixes.py::test_disc_scale_low_is_risky`.
 
 ## 2026-11-08 실데이터 점검 결과 (요약)
 

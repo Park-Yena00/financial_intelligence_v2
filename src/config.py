@@ -46,7 +46,7 @@ class PipelineConfig:
     macro_beta_min_months: int = 36       # 확정(11/12): 거시 민감도 최소 관측 개월 수
 
     # ---- 2단계 공시 위험 ----
-    disclosure_window_months: int = 12            # DRAFT: 최근 N개월 공시의 최댓값
+    disclosure_window_months: int = 12            # DRAFT: 최근 N개월 공시 중 가장 위험한 값 (DISC 는 최솟값)
     disclosure_available_from: str = "2015-07"    # DRAFT: 공시 점수 원천이 있는 첫 target 월 (이전은 NaN)
 
     # ---- 평가 ----

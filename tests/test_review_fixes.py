@@ -118,10 +118,10 @@ class TestDisclosureAndAnalysis(unittest.TestCase):
     def test_disclosure_asof_window_and_month_end(self):
         from src.factors.disclosure import disclosure_scores_to_panel
         p = make_panel({"000020": [0.0] * 30}, start="2015-01")
-        s = pd.DataFrame({"asset_id": ["000020"] * 3, "score_name": "risk_llm", "value": [2.0, 4.0, 1.0],
+        s = pd.DataFrame({"asset_id": ["000020"] * 3, "score_name": "event", "value": [2.0, 4.0, 1.0],
                           "available_at": ["2015-03-10", "2015-05-31", "2016-08-01"]})
         cfg = PipelineConfig(disclosure_available_from="2015-01", disclosure_window_months=12)
-        x = disclosure_scores_to_panel(p, s, "risk_llm", cfg)
+        x = disclosure_scores_to_panel(p, s, "event", cfg)
         get = lambda m: x[p["date"] == m].iloc[0]
         self.assertEqual(get("2015-03"), 0.0)          # 3/10 공시 -> 4월부터
         self.assertEqual(get("2015-04"), 2.0)
@@ -130,6 +130,27 @@ class TestDisclosureAndAnalysis(unittest.TestCase):
         self.assertEqual(get("2016-04"), 4.0)          # 2015-04 사용 공시는 12개월 창 밖, 7월분은 안
         self.assertEqual(get("2016-07"), 0.0)          # 창 밖
         self.assertEqual(get("2016-09"), 1.0)
+
+    def test_disc_scale_low_is_risky(self):
+        """데사 척도(0 = 고위험, 5 = 위험 신호 없음): 창 안 최솟값, 공시 없음 5, 전부 NaN이면 NaN."""
+        from src.factors.disclosure import build_disclosure_factors, DISCLOSURE_SPECS
+        from src.factors import REGISTRY
+        self.assertEqual(DISCLOSURE_SPECS["DISC"], ("disc", "min", 5.0))
+        self.assertEqual(REGISTRY["DISC"].sign, +1)
+        self.assertNotIn("DISC_RISK_LLM", REGISTRY)
+        p = make_panel({"000020": [0.0] * 30, "000030": [0.0] * 30}, start="2015-01")
+        s = pd.DataFrame({"asset_id": ["000020", "000020", "000030"], "score_name": "disc",
+                          "value": [4.0, 1.5, np.nan],
+                          "available_at": ["2015-03-10", "2015-06-10", "2015-03-10"]})
+        cfg = PipelineConfig(disclosure_available_from="2015-01", disclosure_window_months=12)
+        ext = type("E", (), {"extra": {"disclosure": s}})()
+        x = build_disclosure_factors(p, ext, cfg)["DISC"]
+        get = lambda a, m: x[(p["asset_id"] == a) & (p["date"] == m)].iloc[0]
+        self.assertEqual(get("000020", "2015-03"), 5.0)     # 공시 없음 -> 5
+        self.assertEqual(get("000020", "2015-04"), 4.0)
+        self.assertEqual(get("000020", "2015-08"), 1.5)     # 더 위험한(낮은) 값
+        self.assertTrue(np.isnan(get("000030", "2015-05"))) # 유효 추정 불가 -> NaN (0점과 구분)
+        self.assertEqual(get("000030", "2015-02"), 5.0)
 
     def test_fama_macbeth_recovers_slope(self):
         from src.analysis import fama_macbeth

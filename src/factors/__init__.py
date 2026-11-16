@@ -52,13 +52,14 @@ for spec in [
     FactorSpec("IR_EXP", -1, "macro", ("macro",), group="macro", description="ΔCD91_{t-1} × β"),
     FactorSpec("FX_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnFX_{t-1} × β"),
     FactorSpec("OIL_EXP", -1, "macro", ("macro",), group="macro", description="ΔlnWTI_{t-1} × β"),
-    # 2단계: OpenDART 공시 위험 (disclosure_scores.csv 가 있을 때만). 가설: 위험 높을수록 다음 달 수익률 낮음
+    # 2단계: OpenDART 공시 (disclosure_scores.csv 가 있을 때만). 가설: 위험 높을수록 다음 달 수익률 낮음
+    # DISC 는 데사 팀 척도(0 = 고위험, 5 = 위험 신호 없음)라 값이 클수록 안전 -> 가설 부호 +
+    FactorSpec("DISC", +1, "disclosure", ("disclosure",), group="disclosure",
+               description="공시 위험도 기대점수 Σk·P(k) 0~5 (0 = 고위험), 최근 12개월 최솟값, 공시 없음 5"),
     FactorSpec("DISC_EVENT", -1, "disclosure", ("disclosure",), group="disclosure",
                description="정형 위험 공시 이벤트 (최근 12개월 최댓값, Model B0)"),
     FactorSpec("DISC_RISK_DICT", -1, "disclosure", ("disclosure",), group="disclosure",
                description="사전 기반 공시 위험도 (Model B)"),
-    FactorSpec("DISC_RISK_LLM", -1, "disclosure", ("disclosure",), group="disclosure",
-               description="LLM 공시 위험도 0~4 (Model C)"),
 ]:
     register(spec)
 
