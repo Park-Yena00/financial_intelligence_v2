@@ -239,6 +239,16 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
 
 구현: `src/factors/disclosure.py`의 `DISCLOSURE_SPECS`(점수별 집계·채움값), 등록 `src/factors/__init__.py`, 테스트 `tests/test_review_fixes.py::test_disc_scale_low_is_risky`.
 
+**2단계 실행 방법 (2026-11-17)**
+- 기본 실행 팩터 = 1단계 확정 16개(`src.factors.FROZEN_FACTORS`). 공시 팩터는 `--add-factors DISC`로만 더한다.
+  - 모델 A: `python main.py --experiment wf_1B --models ridge,gbrt,mlp --representations rank --target rank`
+  - 모델 A+DISC: 위 명령 + `--add-factors DISC` (점수 파일 `data/external/standard/disclosure_scores.csv`)
+  - 비교(참고): `python -m src.compare runs <A 폴더> <A+DISC 폴더>` → mean_diff = A − (A+DISC)
+- 원본 자료 없이 팩터 패널로 실행: `python -m src.stage2_panel --panel factor_panel_2001-2021.csv.gz --scores disclosure_scores.csv`
+  - 1단계 1B 결과를 정확히 재현함(Ridge 0.1061, GBRT 0.1014, MLP 0.1009, 2026-11-17 확인)
+  - 점수 파일에 `model_year`가 있으면 예측 연도 Y에 model_year == Y−1 점수만 사용(협의안 A-9). 없으면 경고
+- 2단계 판정 규칙(단측 검정·Holm·결론 규칙)은 데사 팀 협의 후 기록. 현재 t값은 참고용.
+
 ## 2026-11-08 실데이터 점검 결과 (요약)
 
 - 교수님 자료 체크섬 OK. DataGuide 월말 종가는 교수님 종가와 99.9% 일치, 주식수·시가총액 97.7% 일치

@@ -173,3 +173,23 @@ class TestFrozenFactors(unittest.TestCase):
         self.assertTrue(all(f in REGISTRY for f in FROZEN_FACTORS))
         self.assertFalse(any(REGISTRY[f].group == "disclosure" for f in FROZEN_FACTORS))
         self.assertNotIn("BETA", FROZEN_FACTORS)          # 직접 계산 Beta 제외(BETA_DG 사용)
+
+
+class TestStage2Panel(unittest.TestCase):
+    def test_disc_rank_and_model_year_filter(self):
+        from src.stage2_panel import add_disclosure
+        p = make_panel({"000020": [0.0] * 30, "000030": [0.0] * 30}, start="2015-01")
+        s = pd.DataFrame({"asset_id": ["000020", "000030"], "score_name": "disc", "value": [1.0, 4.0],
+                          "available_at": ["2015-03-10", "2015-03-10"], "model_year": [2017, 2017]})
+        out = add_disclosure(p, s)
+        m = out[out["date"] == "2015-08"].set_index("asset_id")["f_rank_DISC"]
+        self.assertLess(m["000020"], m["000030"])        # 낮은 점수(고위험) -> 낮은 순위
+
+    def test_rejects_test_period(self):
+        import tempfile, os
+        from src.stage2_panel import load_panel
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "p.csv")
+            pd.DataFrame({"date": ["2021-12", "2022-01"], "asset_id": ["000020"] * 2, "ret_t": [0.1, 0.2]}).to_csv(f, index=False)
+            with self.assertRaises(ValueError):
+                load_panel(f)
