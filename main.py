@@ -31,7 +31,7 @@ import sklearn
 from src.config import DEFAULT_CONFIG
 from src.data_loader import load_data
 from src.evaluation import calculate_monthly_ic, compare_ic, summarize_ic
-from src.factors import ExternalData, registry_table, signs
+from src.factors import FROZEN_FACTORS, ExternalData, registry_table, signs
 from src.folds import get_folds
 from src.ingest.standard import DEFAULT_EXTERNAL_DIR, load_external
 from src.model import DEFAULT_PARAMS, MLP_SEEDS, predict, rank_average_score, train_model
@@ -93,7 +93,10 @@ def run(args) -> Path:
                          "--confirm-test-access 를 함께 지정하세요.")
     panel, external = _load(args)
 
-    factors = args.factors.split(",") if args.factors else None
+    # 기본 = 확정 16개(모델 A). --add-factors 로 공시 팩터 등을 더함(모델 A+X)
+    factors = args.factors.split(",") if args.factors else list(FROZEN_FACTORS)
+    if args.add_factors:
+        factors += [f for f in args.add_factors.split(",") if f and f not in factors]
     feat, info = build_feature_table(panel, external, factors, config)
     computed = info.computed
     sgn = signs(computed)
@@ -198,7 +201,8 @@ def parse_args(argv=None):
     ap.add_argument("--external-dir", default=DEFAULT_EXTERNAL_DIR)
     ap.add_argument("--experiment", default="3fold",
                     help="3fold | wf_1A | wf_1B | wf_1C (1단계 walk-forward) | window_1A/1B/1C (단일 Fold, 판정 제외)")
-    ap.add_argument("--factors", default=None, help="콤마 구분. 기본: 계산 가능한 확정 팩터 전부(aux 제외)")
+    ap.add_argument("--factors", default=None, help="콤마 구분. 기본: 1단계 확정 16개(src.factors.FROZEN_FACTORS)")
+    ap.add_argument("--add-factors", default=None, help="기본 16개에 더할 팩터(콤마). 예: DISC -> 2단계 모델 A+X")
     ap.add_argument("--models", default="rank_average,ridge", help="rank_average,ridge,gbrt,rf,mlp")
     ap.add_argument("--representations", default="raw,rank")
     ap.add_argument("--target", default="return", choices=["return", "rank"], help="학습 Target")

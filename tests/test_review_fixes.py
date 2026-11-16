@@ -164,3 +164,12 @@ class TestDisclosureAndAnalysis(unittest.TestCase):
         res = fama_macbeth(pd.concat(rows), ["A", "B"], [("A", "B")])
         self.assertAlmostEqual(res.loc["A", "mean_coef"], 0.02, places=3)
         self.assertAlmostEqual(res.loc["AxB", "mean_coef"], 0.05, places=2)
+
+
+class TestFrozenFactors(unittest.TestCase):
+    def test_frozen_16_match_stage1(self):
+        from src.factors import FROZEN_FACTORS, REGISTRY
+        self.assertEqual(len(FROZEN_FACTORS), 16)
+        self.assertTrue(all(f in REGISTRY for f in FROZEN_FACTORS))
+        self.assertFalse(any(REGISTRY[f].group == "disclosure" for f in FROZEN_FACTORS))
+        self.assertNotIn("BETA", FROZEN_FACTORS)          # 직접 계산 Beta 제외(BETA_DG 사용)

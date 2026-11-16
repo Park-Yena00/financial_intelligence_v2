@@ -67,3 +67,9 @@ PRICE_FACTORS = ["REV", "MOM3", "MOM6", "MOM12_2", "MOM12_6", "SIZE"]
 
 __all__ = ["BUILDERS", "REGISTRY", "ExternalData", "FactorSpec", "register", "register_builder",
            "registry_table", "resolve", "signs", "PRICE_FACTORS"]
+
+
+# 1단계에서 확정(2026-11-12)한 정형 팩터 16개. main.py 기본 실행은 이 목록만 쓴다(모델 A).
+# 공시 팩터(DISC 등)는 --add-factors 로 이름을 지정했을 때만 더한다(모델 A+X).
+FROZEN_FACTORS = ("REV", "MOM3", "MOM6", "MOM12_2", "MOM12_6", "SIZE", "BM", "EP", "ROE",
+                  "TURNOVER", "MAX", "BETA_DG", "IVOL", "IR_EXP", "FX_EXP", "OIL_EXP")
