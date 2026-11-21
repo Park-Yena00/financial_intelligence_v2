@@ -193,3 +193,40 @@ class TestStage2Panel(unittest.TestCase):
             pd.DataFrame({"date": ["2021-12", "2022-01"], "asset_id": ["000020"] * 2, "ret_t": [0.1, 0.2]}).to_csv(f, index=False)
             with self.assertRaises(ValueError):
                 load_panel(f)
+
+
+class TestInteraction(unittest.TestCase):
+    def _panel(self, seed=0, strength=1.0):
+        rng = np.random.default_rng(seed)
+        from src.factors import FROZEN_FACTORS
+        rows = []
+        for m in pd.period_range("2017-01", "2018-12", freq="M").astype(str):
+            n = 600
+            d = {f"f_rank_{f}": rng.uniform(-0.5, 0.5, n) for f in FROZEN_FACTORS}
+            # REV(가설 부호 −)가 TURNOVER 하위에서만 작동하도록 수익률 생성
+            low = d["f_rank_TURNOVER"] < -1 / 6
+            ret = -strength * d["f_rank_REV"] * low + rng.normal(0, 0.3, n)
+            rows.append(pd.DataFrame({"date": m, "asset_id": [f"{i:06d}" for i in range(n)], "target": ret, **d}))
+        return pd.concat(rows, ignore_index=True)
+
+    def test_conditional_ic_recovers_known_interaction(self):
+        from src.interaction import conditional_ic
+        ci = conditional_ic(self._panel())
+        d1 = ci[ci["pair"] == 1]["d"]
+        self.assertGreater(d1.mean(), 0.2)                    # TURNOVER 하위에서 REV가 강함 -> d > 0
+        self.assertLess(abs(ci[ci["pair"] == 5]["d"].mean()), 0.05)   # 관계 없는 쌍은 0 근처
+
+    def test_pair_term_same_month_and_specs(self):
+        from src.interaction import add_pair_terms, spec_columns, holm
+        p = self._panel()
+        a = add_pair_terms(p)
+        b = add_pair_terms(p[p["date"] <= "2017-06"])
+        m = a[a["date"] <= "2017-06"]["f_rank_I1"].to_numpy()
+        self.assertTrue(np.allclose(m, b["f_rank_I1"].to_numpy()))   # 이후 달을 지워도 값 불변(미래 정보 없음)
+        cols, models, _ = spec_columns("pair:3")
+        self.assertEqual(len(cols), 17)
+        self.assertEqual(len(spec_columns("group:trade_risk")[0]), 12)
+        self.assertEqual(spec_columns("gbrt_d1")[1], ("gbrt",))
+        adj = holm(pd.Series({1: 0.01, 2: 0.04, 3: 0.03}))
+        self.assertAlmostEqual(adj[1], 0.03)
+        self.assertAlmostEqual(adj[2], 0.06)
