@@ -62,9 +62,16 @@ def wf_fold(year: int) -> Fold:
     return Fold(f"wf{year}", TRAIN_START, f"{year - 1}-12", f"{year}-01", f"{year}-12")
 
 
+PLACEBO_SEEDS = (1, 2, 3)
+
+
 def add_pair_terms(df: pd.DataFrame) -> pd.DataFrame:
-    """상호작용 항 I_k = 같은 달 안의 순위(X 순위 × Z 순위). 같은 달 값만 쓰므로 미래 정보 없음."""
+    """상호작용 항 I_k = 같은 달 안의 순위(X 순위 × Z 순위). 같은 달 값만 쓰므로 미래 정보 없음.
+    (탐색적 대조군, 11/22 추가) 위약 항 PLACEBO<s> = 정보 없는 난수의 월별 순위: 입력을 하나 늘리는 것 자체의 효과."""
     out = df.copy()
+    for s in PLACEBO_SEEDS:
+        out[f"{RANK}PLACEBO{s}"] = rank_by_month(pd.Series(np.random.default_rng(s).uniform(size=len(out)), index=out.index),
+                                                 out["date"], DEFAULT_CONFIG.rank_low, DEFAULT_CONFIG.rank_high)
     for k, x, z, _ in PAIRS:
         out[f"{RANK}I{k}"] = rank_by_month(out[RANK + x] * out[RANK + z], out["date"],
                                            DEFAULT_CONFIG.rank_low, DEFAULT_CONFIG.rank_high)
@@ -84,6 +91,8 @@ def spec_columns(spec: str) -> tuple[list[str], tuple[str, ...], dict]:
         return [c for c in base if c[len(RANK):] not in GROUPS[name]], MODELS, {}
     if kind == "pair":
         return base + [f"{RANK}I{int(name)}"], MODELS, {}
+    if kind == "placebo":
+        return base + [f"{RANK}PLACEBO{int(name)}"], MODELS, {}
     raise ValueError(spec)
 
 
