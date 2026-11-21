@@ -78,12 +78,51 @@ def add_pair_terms(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+ALL_PAIRS = [(a, b) for i, a in enumerate(FROZEN_FACTORS) for b in FROZEN_FACTORS[i + 1:]]   # 120쌍
+
+
+def add_grid_terms(df: pd.DataFrame, need: set[str]) -> pd.DataFrame:
+    """(11/22 탐색적) all120: 모든 두 팩터 곱의 월별 순위 120개 / P10_s·P120_s: 난수 입력 10·120개(위약)."""
+    new = {}
+    lo, hi = DEFAULT_CONFIG.rank_low, DEFAULT_CONFIG.rank_high
+    if "all120" in need:
+        for a, b in ALL_PAIRS:
+            new[f"{RANK}X_{a}__{b}"] = rank_by_month(df[RANK + a] * df[RANK + b], df["date"], lo, hi)
+    for tag in need:
+        if tag.startswith("P"):
+            n, sd = tag[1:].split("_")
+            rng = np.random.default_rng(1000 * int(n) + int(sd))
+            for i in range(int(n)):
+                new[f"{RANK}{tag}_{i}"] = rank_by_month(pd.Series(rng.uniform(size=len(df)), index=df.index),
+                                                        df["date"], lo, hi)
+    return pd.concat([df, pd.DataFrame(new, index=df.index)], axis=1) if new else df
+
+
+def grid_needs(specs) -> set[str]:
+    need = set()
+    for sp in specs:
+        if sp == "all120":
+            need.add("all120")
+        elif sp.startswith("placebo10:") or sp.startswith("placebo120:"):
+            k, sd = sp.split(":")
+            need.add(f"P{k[len('placebo'):]}_{sd}")
+    return need
+
+
 def spec_columns(spec: str) -> tuple[list[str], tuple[str, ...], dict]:
     base = [RANK + f for f in FROZEN_FACTORS]
     if spec == "base":
         return base, MODELS, {}
     if spec == "gbrt_d1":
         return base, ("gbrt",), {"gbrt": {"max_depth": 1}}
+    if spec == "all10":
+        return base + [f"{RANK}I{k}" for k, *_ in PAIRS], MODELS, {}
+    if spec == "all120":
+        return base + [f"{RANK}X_{a}__{b}" for a, b in ALL_PAIRS], MODELS, {}
+    if spec.startswith("placebo10:") or spec.startswith("placebo120:"):
+        k, sd = spec.split(":")
+        n = int(k[len("placebo"):])
+        return base + [f"{RANK}P{n}_{sd}_{i}" for i in range(n)], MODELS, {}
     kind, name = spec.split(":", 1)
     if kind == "drop":
         return [c for c in base if c != RANK + name], MODELS, {}
@@ -130,18 +169,21 @@ def permutation(d, fitted: dict, cols, seed: int = 0) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True)
 
 
-def run_spec(df: pd.DataFrame, spec: str, out: Path, years=YEARS, seeds=MLP_SEEDS) -> Path:
+def run_spec(df: pd.DataFrame, spec: str, out: Path, years=YEARS, seeds=MLP_SEEDS, save_pred: bool = False) -> Path:
     f = out / "specs" / f"{spec.replace(':', '__')}.csv"
-    if f.exists():
+    fp = out / "preds" / f"{spec.replace(':', '__')}.csv.gz"
+    if f.exists() and (not save_pred or fp.exists()):
         return f
     cols, models, params = spec_columns(spec)
-    ics, perms = [], []
+    ics, perms, preds = [], [], []
     for y in years:
         d = split_fold(df, wf_fold(y), cols, target="rank", config=DEFAULT_CONFIG)
         fitted = {}
         for m in models:
             pred, ms = _fit_predict(m, d, params.get(m, {}), seeds, return_models=True)
             ics.append(_ic(d, pred, spec=spec, model=m, year=y))
+            if save_pred:
+                preds.append(d["meta_valid"].assign(target=d["y_valid"].values, prediction=pred, model=m, year=y))
             if spec == "base" and m in ("gbrt", "mlp"):
                 fitted[m] = ms[0]
         if fitted:
@@ -149,9 +191,68 @@ def run_spec(df: pd.DataFrame, spec: str, out: Path, years=YEARS, seeds=MLP_SEED
         print(f"[{spec}] {y} 완료", flush=True)
     f.parent.mkdir(parents=True, exist_ok=True)
     pd.concat(ics, ignore_index=True).to_csv(f, index=False)
-    if perms:
+    if save_pred:
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        pd.concat(preds, ignore_index=True).to_csv(fp, index=False)
+    if perms and not (out / "permutation.csv").exists():
         pd.concat(perms, ignore_index=True).to_csv(out / "permutation.csv", index=False)
     return f
+
+
+# ---------------------------------------------------------------- 앙상블 (11/22 최종 후보 추가)
+
+ENSEMBLES = {"ridge+gbrt": ("ridge", "gbrt"), "ridge+mlp": ("ridge", "mlp"), "gbrt+mlp": ("gbrt", "mlp"),
+             "ridge+gbrt+mlp": ("ridge", "gbrt", "mlp")}
+SIMPLICITY = ["ridge", "gbrt", "mlp", "ridge+gbrt", "ridge+mlp", "gbrt+mlp", "ridge+gbrt+mlp"]
+
+
+def ensemble_ics(pred: pd.DataFrame, spec: str) -> pd.DataFrame:
+    """같은 행에서 구성 모델 예측값을 월별 순위(−0.5~0.5)로 바꿔 단순 평균한 뒤 월별 IC."""
+    p = pred.copy()
+    p["r"] = rank_by_month(p["prediction"], p["date"].astype(str) + "|" + p["model"],
+                           DEFAULT_CONFIG.rank_low, DEFAULT_CONFIG.rank_high)
+    wide = p.pivot_table(index=["date", "asset_id", "year"], columns="model", values="r").reset_index()
+    tgt = p.drop_duplicates(["date", "asset_id"]).set_index(["date", "asset_id"])["target"]
+    wide["target"] = tgt.reindex(pd.MultiIndex.from_frame(wide[["date", "asset_id"]])).values
+    out = []
+    for name, comp in ENSEMBLES.items():
+        res = wide.assign(prediction=wide[list(comp)].mean(axis=1))
+        out.append(calculate_monthly_ic(res, min_assets=DEFAULT_CONFIG.ic_min_assets).assign(spec=spec, model=name))
+    return pd.concat(out, ignore_index=True)
+
+
+def run_ensembles(out: Path) -> pd.DataFrame:
+    rows = []
+    for f in sorted((out / "preds").glob("*.csv.gz")):
+        pred = pd.read_csv(f, dtype={"asset_id": str, "date": str})
+        spec = f.name[:-len(".csv.gz")].replace("__", ":")
+        rows.append(ensemble_ics(pred, spec))
+        rows.append(pd.concat([calculate_monthly_ic(g, min_assets=DEFAULT_CONFIG.ic_min_assets).assign(spec=spec, model=m)
+                               for m, g in pred.groupby("model")], ignore_index=True))
+    ic = pd.concat(rows, ignore_index=True)
+    ic.to_csv(out / "ensemble_grid_monthly_ic.csv", index=False)
+    return ic
+
+
+def select_final(ic: pd.DataFrame, spec: str = "base") -> pd.DataFrame:
+    """최종 선택 규칙 적용(참고 출력): V48 IC 최댓값, 더 단순한 후보와 |t| < 1.645면 단순한 후보."""
+    s, e, _ = CASES["V48"]
+    g = ic[(ic["spec"] == spec) & (ic["date"] >= s) & (ic["date"] <= e)].pivot_table(index="date", columns="model", values="ic")
+    means = g.mean()
+    best = means[SIMPLICITY].idxmax()
+    rows = []
+    for m in SIMPLICITY:
+        dd = (g[best] - g[m]).dropna().to_numpy()
+        rows.append({"model": m, "mean_ic_v48": means[m], "diff_best_minus_m": dd.mean(),
+                     "t_nw": newey_west_tstat(dd, LAGS) if m != best else np.nan})
+    tab = pd.DataFrame(rows)
+    chosen = best
+    for m in SIMPLICITY[:SIMPLICITY.index(best)]:
+        t = tab.set_index("model").loc[m, "t_nw"]
+        if np.isfinite(t) and abs(t) < 1.645:
+            chosen = m
+            break
+    return tab.assign(best_by_ic=best, chosen_by_rule=chosen)
 
 
 # ---------------------------------------------------------------- 모델 없는 분석 (R2·R3·M1)
@@ -374,17 +475,24 @@ def _judge(st: pd.DataFrame, two_sided: set) -> pd.DataFrame:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["run", "modelfree", "summarize"])
+    ap.add_argument("cmd", choices=["run", "modelfree", "summarize", "ensemble"])
     ap.add_argument("--panel")
     ap.add_argument("--out", required=True)
     ap.add_argument("--specs", default="all")
     ap.add_argument("--worker", type=int, default=0)
     ap.add_argument("--n-workers", type=int, default=1)
     ap.add_argument("--years", default=",".join(map(str, YEARS)))
+    ap.add_argument("--save-pred", action="store_true")
     a = ap.parse_args(argv)
     out = Path(a.out)
     if a.cmd == "summarize":
         summarize(out)
+        return
+    if a.cmd == "ensemble":
+        ic = run_ensembles(out)
+        sel = select_final(ic)
+        sel.to_csv(out / "final_selection_base.csv", index=False, encoding="utf-8-sig")
+        print(sel.round(4).to_string(index=False))
         return
     df = add_pair_terms(load_panel(a.panel))
     if a.cmd == "modelfree":
@@ -392,9 +500,10 @@ def main(argv=None):
         return
     specs = all_specs() if a.specs == "all" else a.specs.split(",")
     specs = specs[a.worker::a.n_workers]
+    df = add_grid_terms(df, grid_needs(specs))
     years = tuple(int(y) for y in a.years.split(","))
     for s in specs:
-        run_spec(df, s, out, years=years)
+        run_spec(df, s, out, years=years, save_pred=a.save_pred)
 
 
 if __name__ == "__main__":

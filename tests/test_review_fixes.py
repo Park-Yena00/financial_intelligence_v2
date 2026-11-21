@@ -230,3 +230,25 @@ class TestInteraction(unittest.TestCase):
         adj = holm(pd.Series({1: 0.01, 2: 0.04, 3: 0.03}))
         self.assertAlmostEqual(adj[1], 0.03)
         self.assertAlmostEqual(adj[2], 0.06)
+
+
+class TestEnsemble(unittest.TestCase):
+    def test_ensemble_and_selection(self):
+        from src.interaction import ensemble_ics, select_final
+        rng = np.random.default_rng(0)
+        rows = []
+        for m in pd.period_range("2018-01", "2021-12", freq="M").astype(str):
+            y = rng.normal(size=200)
+            for mod, noise in (("ridge", 1.0), ("gbrt", 1.0), ("mlp", 3.0)):
+                rows.append(pd.DataFrame({"date": m, "asset_id": [f"{i:06d}" for i in range(200)], "year": int(m[:4]),
+                                          "target": y, "prediction": y + rng.normal(0, noise, 200), "model": mod}))
+        pred = pd.concat(rows, ignore_index=True)
+        ic = ensemble_ics(pred, "base")
+        self.assertEqual(set(ic["model"]), {"ridge+gbrt", "ridge+mlp", "gbrt+mlp", "ridge+gbrt+mlp"})
+        from src.evaluation import calculate_monthly_ic
+        single = pd.concat([calculate_monthly_ic(g).assign(spec="base", model=k) for k, g in pred.groupby("model")])
+        allic = pd.concat([ic, single])
+        m = allic.groupby("model")["ic"].mean()
+        self.assertGreater(m["ridge+gbrt"], m["ridge"])          # 독립 잡음 평균 -> 앙상블이 더 높음
+        sel = select_final(allic)
+        self.assertIn(sel["chosen_by_rule"].iloc[0], set(m.index))
