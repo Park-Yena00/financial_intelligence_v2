@@ -150,7 +150,11 @@ def bundle(df, out: Path, base_preds: str, proc_out: str):
     d, _ = add_tercile_terms(d, sorted(set(REPLICATED) | {tuple(sp.split("|")) for e, sp in info["terms"] if e == "E2"}))
     d, _ = add_regime_terms(d)
     bundles = {"E4a_replicated8": [f"{RANK}T_{x}__{z}" for x, z in REPLICATED],
-               "E4b_selected": [spec_to_col(e, sp) for e, sp in info["terms"]]}
+               "E4b_selected": [spec_to_col(e, sp) for e, sp in info["terms"]],
+               # (E1~E3 결과를 본 뒤 추가) 세 모델·4개 연도 모두에서 양(+)이었던 유일한 국면 항
+               "E4c_REVxS1": [f"{RANK}R_REV__S1"],
+               # (E4 결과를 본 뒤 추가) (가) + (다)
+               "E4d_rep8+REVxS1": [f"{RANK}T_{x}__{z}" for x, z in REPLICATED] + [f"{RANK}R_REV__S1"]}
     (out / "E4_bundles.json").write_text(json.dumps({**info, "bundles": bundles}, ensure_ascii=False, indent=1),
                                          encoding="utf-8")
     f = out / "E4_ic.csv"
