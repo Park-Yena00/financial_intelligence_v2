@@ -227,6 +227,8 @@ python main.py
 | `python -m src.verify_ivol_timing <ivol 폴더> --volume <공유용1> ...` | IVOL 시점 검증(월별 회귀·다음 달 이동) |
 | `python -m src.interaction {modelfree,run,summarize,ensemble} ...` | H1 상관·기여도·상호작용, 위약, 상호작용 전체 투입, 앙상블·최종 선택 규칙 |
 | `python -m src.sensitivity {hp,rb,enet} ...` | 보고 전용 민감도: 제한적 탐색, 중간보고서식 강건성, Elastic Net |
+| `python -m src.procedures {run,select} ...` | 예측력 향상 후보 절차 P-A~P-D, 14개 후보 선택 규칙 |
+| `python -m src.screening {discover,confirm} ...` | 상호작용 조합 발견(2015-07~2018-12, BH 10%) → 확인(2019~2021, Holm·위약) 선별 |
 | `experiments/` | 참고 실험·누수 점검 재현 스크립트 (`experiments/README.md`) |
 
 규칙·결과 기록: `docs/PIPELINE.md`.
