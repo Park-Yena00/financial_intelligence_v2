@@ -216,3 +216,17 @@ python main.py
 ```
 
 기본 체크섬 검사는 Warmup·Train 12개 파일만 읽습니다. Test 해시 확인은 최종평가 허용 시에만 별도로 명시적 옵션을 사용합니다. 실제 설치 버전과 Python 버전, Git 커밋을 실험 로그로 보존할 예정입니다.
+
+
+## 2026-11-17 ~ 11-22 추가 도구
+
+| 명령 | 내용 |
+|---|---|
+| `python main.py ... --add-factors DISC` | 기본은 확정 16개(`FROZEN_FACTORS`), 공시 팩터는 지정 시에만 추가 |
+| `python -m src.stage2_panel --panel <패널> [--scores disclosure_scores.csv]` | 팩터 패널로 모델 A vs A+DISC (1단계 결과 재현 확인) |
+| `python -m src.verify_ivol_timing <ivol 폴더> --volume <공유용1> ...` | IVOL 시점 검증(월별 회귀·다음 달 이동) |
+| `python -m src.interaction {modelfree,run,summarize,ensemble} ...` | H1 상관·기여도·상호작용, 위약, 상호작용 전체 투입, 앙상블·최종 선택 규칙 |
+| `python -m src.sensitivity {hp,rb,enet} ...` | 보고 전용 민감도: 제한적 탐색, 중간보고서식 강건성, Elastic Net |
+| `experiments/` | 참고 실험·누수 점검 재현 스크립트 (`experiments/README.md`) |
+
+규칙·결과 기록: `docs/PIPELINE.md`.

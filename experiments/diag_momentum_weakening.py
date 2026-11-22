@@ -1,12 +1,20 @@
-import sys; sys.path.insert(0,"/home/claude/fresh")
+import os, sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+RAW = os.environ.get("FDI_DATA_RAW", str(ROOT / "data/raw"))
+EXT = os.environ.get("FDI_EXTERNAL", str(ROOT / "data/external/standard"))
+PANEL = os.environ.get("FDI_PANEL", str(ROOT / "outputs/panel/factor_panel_2001-2021.csv.gz"))
+H1OUT = os.environ.get("FDI_H1_OUT", str(ROOT / "outputs/h1"))
+OUT = Path(os.environ.get("FDI_OUT", str(ROOT / "outputs/experiments"))); OUT.mkdir(parents=True, exist_ok=True)
 import numpy as np, pandas as pd
 from src.evaluation import newey_west_tstat as nw
-P=pd.read_csv("/home/claude/work/h1/panel.csv.gz",dtype={"asset_id":str})
+P=pd.read_csv(PANEL,dtype={"asset_id":str})
 P=P[P.ret_t.notna()].copy()
 P["period"]=np.where(P.date<="2015-05","pre",np.where(P.date>="2015-07","post","x"))
 P=P[P.period!="x"]
 # limit-hit frequency over t-12..t-2 months (same window as MOM12-2)
-D=pd.read_csv("/home/claude/fresh4/data/external/standard/daily.csv",dtype={"asset_id":str},usecols=["date","asset_id","upper_hit","lower_hit","volume"])
+D=pd.read_csv(EXT + "/daily.csv",dtype={"asset_id":str},usecols=["date","asset_id","upper_hit","lower_hit","volume"])
 D["m"]=D.date.str[:7]; D["hit"]=(D.upper_hit.astype(str)=="True")|(D.lower_hit.astype(str)=="True")
 H=D.groupby(["asset_id","m"]).hit.sum().rename("hits").reset_index()
 H["mp"]=pd.PeriodIndex(H.m,freq="M")
