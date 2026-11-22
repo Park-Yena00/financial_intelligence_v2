@@ -230,6 +230,7 @@ python main.py
 | `python -m src.procedures {run,select} ...` | 예측력 향상 후보 절차 P-A~P-D, 14개 후보 선택 규칙 |
 | `python -m src.screening {discover,confirm} ...` | 상호작용 조합 발견(2015-07~2018-12, BH 10%) → 확인(2019~2021, Holm·위약) 선별 |
 | `python -m src.explore {run,summarize,bundle} ...` | 자료 기반 탐색 E1~E4: 곱·분위형·시장 국면 항, 위약·난수 국면 대조, 묶음·앙상블 |
+| `python -m src.final25 {run,procs,summarize} ...` | 가설 B·C 반영 25개 입력: 7개 모델 walk-forward, 탐색 절차, 후보 선정(F-25) |
 | `experiments/` | 참고 실험·누수 점검 재현 스크립트 (`experiments/README.md`) |
 
 규칙·결과 기록: `docs/PIPELINE.md`.
