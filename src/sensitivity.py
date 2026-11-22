@@ -122,13 +122,16 @@ def summarize_rb(ic: pd.DataFrame, wf: pd.DataFrame | None) -> pd.DataFrame:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["hp", "rb"])
+    ap.add_argument("cmd", choices=["hp", "rb", "enet"])
     ap.add_argument("--panel", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--wf", default=None, help="walk-forward 월 IC (ensemble_grid_monthly_ic.csv), S-RB 비교용")
     a = ap.parse_args(argv)
     out = Path(a.out)
     df = load_panel(a.panel)
+    if a.cmd == "enet":
+        run_enet(df, out)
+        return
     if a.cmd == "hp":
         s, sel = summarize_hp(run_hp(df, out))
         s.to_csv(out / "hp_summary.csv", index=False, encoding="utf-8-sig")
@@ -139,6 +142,53 @@ def main(argv=None):
         s = summarize_rb(run_rb(df, out), wf)
         s.to_csv(out / "rb_summary.csv", index=False, encoding="utf-8-sig")
         print(s.round(4).to_string(index=False))
+
+
+
+# ---------------------------------------------------------------- S-EN (2026-11-22, 보고 전용)
+EN_MULTS = (0.3, 0.1, 0.03, 0.01, 0.003, 0.001, 0.0001)
+
+
+def _enet_fit(X, y, alpha, l1):
+    from sklearn.linear_model import ElasticNet
+    m = ElasticNet(alpha=alpha, l1_ratio=l1, fit_intercept=True, max_iter=20000, tol=1e-6)
+    return m.fit(X.fillna(0.0).to_numpy(), y.to_numpy())
+
+
+def _lambda_max(X, y, l1):
+    Xc = X.fillna(0.0).to_numpy()
+    Xc = Xc - Xc.mean(axis=0)
+    yc = y.to_numpy() - y.mean()
+    return float(np.max(np.abs(Xc.T @ yc)) / (len(yc) * l1))
+
+
+def run_enet(df: pd.DataFrame, out: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    sel, coefs, ics = [], [], []
+    for l1, name in ((0.5, "enet"), (1.0, "lasso")):
+        for y in HP_YEARS:
+            inner = split_fold(df, Fold(f"in{y}", START, f"{y - 2}-12", f"{y - 1}-01", f"{y - 1}-12"), COLS, target="rank")
+            outer = split_fold(df, Fold(f"out{y}", START, f"{y - 1}-12", f"{y}-01", f"{y}-12"), COLS, target="rank")
+            lmax = _lambda_max(inner["X_train"], inner["y_train"], l1)
+            best = None
+            for k in EN_MULTS:            # 큰 λ부터 → 동점이면 먼저 나온(큰) λ 유지
+                m = _enet_fit(inner["X_train"], inner["y_train"], lmax * k, l1)
+                ic = _ic(inner, m.predict(inner["X_valid"].fillna(0.0).to_numpy()))["ic"].mean()
+                sel.append({"method": name, "year": y, "mult": k, "lambda": lmax * k, "inner_ic": ic,
+                            "n_nonzero_inner": int((m.coef_ != 0).sum())})
+                if best is None or ic > best[1] + 1e-12:
+                    best = (k, ic)
+            lmax_o = _lambda_max(outer["X_train"], outer["y_train"], l1)
+            m = _enet_fit(outer["X_train"], outer["y_train"], lmax_o * best[0], l1)
+            coefs.append(pd.DataFrame({"method": name, "year": y, "chosen_mult": best[0],
+                                       "factor": list(FROZEN_FACTORS), "coef": m.coef_}))
+            ics.append(_ic(outer, m.predict(outer["X_valid"].fillna(0.0).to_numpy())).assign(method=name, year=y))
+            print(f"[enet] {name} {y} λ배수 {best[0]} 남은 팩터 {(m.coef_ != 0).sum()}", flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    S, C, I = pd.DataFrame(sel), pd.concat(coefs, ignore_index=True), pd.concat(ics, ignore_index=True)
+    S.to_csv(out / "enet_lambda_path.csv", index=False)
+    C.to_csv(out / "enet_coefs.csv", index=False, encoding="utf-8-sig")
+    I.to_csv(out / "enet_monthly_ic.csv", index=False)
+    return S, C, I
 
 
 if __name__ == "__main__":
