@@ -452,6 +452,20 @@ DataGuide 월별 출력은 '달력기준'이라 그 달이 속한 회계기간 �
   - 판정 지표: Ridge와 Ridge+GBRT의 월별 IC 차이 평균(R-CHECK와 같은 지표).
   - **GBRT 교체 가능성:** 3번 과제(튜닝·XGBoost)에서 XGBoost가 GBRT보다 뛰어나 GBRT를 대체하기로 정해지면, 판정 지표의 GBRT를 XGBoost로 바꾼다(Ridge+XGBoost). 이 교체는 Validation 결과와 3번 과제의 사전 규칙으로만 정하고, 25개 채택 판정(Test)을 하기 전에 이 문서에 기록한다. Test 결과를 보고 판정 모델을 바꾸지 않는다.
 
+### ① XGBoost 교체 + 모델 조합 전체 탐색 X-SWAP (2026-11-25 사전 기록, 실행 전)
+
+**목적:** GBRT로 돌린 실험을 같은 조건에서 XGBoost로 바꿔 다시 돌려, GBRT와 XGBoost 중 어느 쪽이 나은지와 교체 시 성능이 오르는지 확인한다. Test 미사용. 바꾸는 것은 GBRT → XGBoost 하나뿐이다(16개 팩터, 학습 시작 2015-07, walk-forward, Rank 입력·Target, 평가 구간, Ridge·MLP·RF 설정 불변). 9개 항은 다시 고르지 않는다. 상세: `팀08_XGBoost교체·조합전체탐색_실행계획_2026-11-25.md`.
+
+**XGBoost 설정 (11/25 확정)**
+- XGB-A (판정용): n_estimators 200, max_depth 3, learning_rate 0.05, 그 밖은 라이브러리 기본값(min_child_weight 1, reg_lambda 1, gamma 0, subsample·colsample 1.0). tree_method hist, random_state 0, n_jobs 1, 조기 종료 없음. 결측은 파이프라인에서 0(중립값)으로 채운 뒤 입력.
+- XGB-B (참고): 라이브러리 기본값(트리 100, 깊이 6, 학습률 0.3), 나머지 공통 설정 동일.
+
+**모델·앙상블:** 단일 팩터 IC(재현), Rank Average, Ridge, XGB-A, GBRT(재현), MLP(시드 5개), RF(참고, 기존 기본값), XGB-B(참고). 앙상블은 **월별 순위 동일가중 평균**(가중치 학습 없음, 11/25 확정)으로 Ridge·GBRT·XGB-A·MLP·RF 중 2개 이상 모든 조합 26개.
+
+**실험:** X1 기본 walk-forward(2017~2021, V48·V36·V24·연도별·V60) · X2 단일 팩터 IC·Rank Average · X3 학습기간 비열등성 1A·1B·1C(보고 전용) · X4 3-Fold(보고 전용) · X5 팩터 기여도(보고 전용) · X6 무작위 입력 위약 · X7 25개 입력 · X8 9개 항 묶음 효과 · X9 R-CHECK B1·B2-a 재검증(C 쪽 선택·판정 지표를 Ridge·Ridge+XGB로) · X10 누수 교란 시험 · X11 가설 A 10쌍(보고 전용). P-C1·P-D2의 XGBoost 버전은 튜닝(③)에서 한다.
+
+**교체 판정 (11/25 확정):** 16개 입력, XGB-A. 두 쌍(XGB vs GBRT, Ridge+XGB vs Ridge+GBRT) 모두 (1) V48 월평균 IC 차이 > 0, (2) V36·V24에서도 > 0, (3) 2018~2021 중 3개 연도 이상 > 0 이면 "XGBoost 우위" → 이후 GBRT 대신 XGBoost를 쓰고 25개 채택 판정 지표도 Ridge+XGB로 바꾼다. 그 외에는 GBRT 유지. NW t·단측 p는 보고(p < 0.05면 "유의한 우위" 표시). 튜닝(③) 후 같은 기준으로 재확인하며, 결과가 바뀌면 ③을 따른다. 25개 입력·XGB-B·RF는 판정에 쓰지 않는다.
+
 ## 2026-11-08 실데이터 점검 결과 (요약)
 
 - 교수님 자료 체크섬 OK. DataGuide 월말 종가는 교수님 종가와 99.9% 일치, 주식수·시가총액 97.7% 일치
