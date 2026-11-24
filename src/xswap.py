@@ -421,10 +421,10 @@ def tvn(raw, out: Path):
     r.to_csv(out / "X_train_vs_next.csv", index=False, encoding="utf-8-sig")
 
 
-def rcheck_rf(raw, out: Path, n_rand=30):
+def rcheck_rf(raw, out: Path, n_rand=10):
     """(11/25 RF 단일 실행, 사전 기록) R-CHECK 재판정을 Ridge·Ridge+RF 기준으로.
     선택은 R-CHECK(11/24, Ridge·GBRT 기준)에서 해마다 고른 항을 그대로 쓰고, 평가 모델만 RF로 바꾼다.
-    B2-a는 계산량 때문에 시드 30개(R-CHECK와 같은 시드 0~29 → 같은 항)."""
+    B2-a는 계산량 때문에 시드 10개(R-CHECK와 같은 시드 0~9 → 같은 항, 11/25 실행 전 30 → 10 변경)."""
     df = build_all(raw); t0 = TREES[0]; J = ("ridge", f"ridge+{t0}")
     sel = json.loads(Path("/home/claude/work/recheck/B1_selected.json").read_text(encoding="utf-8"))
     base_dir = Path("/home/claude/work/xswap")
