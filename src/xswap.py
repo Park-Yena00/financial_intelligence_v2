@@ -39,6 +39,7 @@ CASES = {"V48": ("2018-01", "2021-12"), "V36": ("2019-01", "2021-12"), "V24": ("
          "WF2020": ("2020-01", "2020-12"), "WF2021": ("2021-01", "2021-12"), "V60": ("2017-01", "2021-12")}
 SWAP = [("xgb", "gbrt"), ("ridge+xgb", "ridge+gbrt"), ("xgb+mlp", "gbrt+mlp"), ("ridge+xgb+mlp", "ridge+gbrt+mlp")]
 JUDGE_PAIRS = SWAP[:2]
+TREES = ("gbrt", "xgb")   # --trees로 바꿈 (11/25 RF 단일 모델 실행: --trees rf)
 COMBOS = ["+".join(c) for k in range(2, len(CORE) + 1) for c in itertools.combinations(CORE, k)]
 
 
@@ -174,9 +175,9 @@ def ni(raw, out: Path):
     rows, ics = [], {}
     for w in ("1A", "1B", "1C"):
         folds = walk_forward_folds(w, years=YEARS)
-        P = fit_models(raw, folds, BASE, ("gbrt", "xgb"), tag=f"NI-{w}")
+        P = fit_models(raw, folds, BASE, TREES, tag=f"NI-{w}")
         ics[w] = combo_ics(P, combos=[])
-    for m in ("gbrt", "xgb"):
+    for m in TREES:
         for comp in ("1B", "1C"):
             d = (ics[comp][m] - ics["1A"][m]).dropna()
             for c in ("V24", "V36", "V48", "V60"):
@@ -194,12 +195,13 @@ def ni(raw, out: Path):
 # ---------------------------------------------------------------- X4 3-Fold (보고 전용)
 
 def fold3(raw, out: Path):
-    P = fit_models(raw, expanding_folds(), BASE, ("ridge", "gbrt", "xgb", "mlp"), tag="3F")
-    I = combo_ics(P, combos=["ridge+gbrt", "ridge+xgb", "ridge+gbrt+mlp", "ridge+xgb+mlp"])
+    P = fit_models(raw, expanding_folds(), BASE, TREES, tag="3F")
+    I = combo_ics(P, combos=[])
     rows = [{"model": m, "ic_2010_2021": I[m].mean(), "t": nw(I[m].to_numpy())[1], "n": int(I[m].notna().sum())}
             for m in I.columns]
-    d = (I["xgb"] - I["gbrt"]).dropna()
-    rows.append({"model": "xgb − gbrt", "ic_2010_2021": d.mean(), "t": nw(d.to_numpy())[1], "n": len(d)})
+    if {"xgb", "gbrt"} <= set(I.columns):
+        d = (I["xgb"] - I["gbrt"]).dropna()
+        rows.append({"model": "xgb − gbrt", "ic_2010_2021": d.mean(), "t": nw(d.to_numpy())[1], "n": len(d)})
     r = pd.DataFrame(rows); r.to_csv(out / "X4_3fold.csv", index=False, encoding="utf-8-sig")
     print(r.round(4).to_string(index=False))
 
@@ -213,7 +215,7 @@ def perm(raw, out: Path):
     for y in (2018, 2019, 2020, 2021):
         d = split_fold(s, wf_fold(y), BASE, target="rank", config=DEFAULT_CONFIG)
         dates = d["meta_valid"]["date"].to_numpy()
-        for m in ("gbrt", "xgb", "ridge"):
+        for m in TREES:
             _, ms = _fit_predict(m, d, {}, MLP_SEEDS, return_models=True)
             meta = d["meta_valid"].assign(target=d["y_valid"].values)
             b = ic(meta.assign(prediction=ms[0].predict(d["X_valid"]))).mean()
@@ -228,7 +230,7 @@ def perm(raw, out: Path):
     r = pd.DataFrame(rows).groupby(["model", "factor"])["ic_drop"].mean().unstack(0)
     for m in r.columns:
         r[f"rank_{m}"] = r[m].rank(ascending=False)
-    r.sort_values("xgb", ascending=False).to_csv(out / "X5_permutation.csv", encoding="utf-8-sig")
+    r.sort_values(TREES[-1], ascending=False).to_csv(out / "X5_permutation.csv", encoding="utf-8-sig")
     print(r.round(4).to_string())
 
 
@@ -237,13 +239,13 @@ def perm(raw, out: Path):
 def placebo(raw, out: Path):
     df = _placebo_cols(raw)
     folds = [wf_fold(y) for y in (2018, 2019, 2020, 2021)]
-    P0 = fit_models(df, folds, BASE, ("gbrt", "xgb"), tag="PLC-base")
+    P0 = fit_models(df, folds, BASE, TREES, tag="PLC-base")
     I0 = combo_ics(P0, combos=[])
     rows = []
     for sd in (1, 2, 3):
-        P = fit_models(df, folds, BASE + [f"{RANK}PLC{sd}"], ("gbrt", "xgb"), tag=f"PLC{sd}")
+        P = fit_models(df, folds, BASE + [f"{RANK}PLC{sd}"], TREES, tag=f"PLC{sd}")
         I = combo_ics(P, combos=[])
-        for m in ("gbrt", "xgb"):
+        for m in TREES:
             mean, t, _ = nw((I[m] - I0[m]).dropna().to_numpy())
             rows.append({"seed": sd, "model": m, "delta_V48": mean, "t": t})
     r = pd.DataFrame(rows); r.to_csv(out / "X6_placebo.csv", index=False, encoding="utf-8-sig")
@@ -257,8 +259,8 @@ def bundle(raw, out: Path):
     folds = [wf_fold(y) for y in (2018, 2019, 2020, 2021)]
     B8 = [tcol(x, z) for x, z in REPLICATED]
     specs = {"base": BASE, "B8": BASE + B8, "C1": BASE + [f"{RANK}R_REV__S1"], "B8+C1": COLS25}
-    I = {k: combo_ics(fit_models(df, folds, cols, ("ridge", "gbrt", "xgb"), tag=f"BND-{k}"),
-                      combos=["ridge+gbrt", "ridge+xgb"]) for k, cols in specs.items()}
+    I = {k: combo_ics(fit_models(df, folds, cols, ("ridge",) + TREES, tag=f"BND-{k}"),
+                      combos=[f"ridge+{t}" for t in TREES]) for k, cols in specs.items()}
     rows = []
     for k in ("B8", "C1", "B8+C1"):
         for m in I[k].columns:
@@ -268,7 +270,7 @@ def bundle(raw, out: Path):
                          "delta": mean, "t": t, "p_one": p_one(t),
                          "years_pos": int(sum(d[d.index.str[:4] == str(y)].mean() > 0 for y in (2018, 2019, 2020, 2021)))})
     r = pd.DataFrame(rows)
-    single = r["model"].isin(["ridge", "gbrt", "xgb"])
+    single = r["model"].isin(("ridge",) + TREES)
     r.loc[single, "p_holm_9"] = holm(r.loc[single].set_index(["bundle", "model"])["p_one"]).to_numpy()
     r.to_csv(out / "X8_bundles.csv", index=False, encoding="utf-8-sig")
     print(r.round(4).to_string(index=False))
@@ -371,14 +373,15 @@ def leak(raw, out: Path):
     rows = []
     A, B = build9(raw), build9(perturb_after(raw, "2020-12", 7))
     folds = [wf_fold(y) for y in (2018, 2019, 2020)]
-    pa, pb = fit_models(A, folds, COLS25, ("xgb",), "L-a")["xgb"], fit_models(B, folds, COLS25, ("xgb",), "L-b")["xgb"]
+    t0 = TREES[0]
+    pa, pb = fit_models(A, folds, COLS25, (t0,), "L-a")[t0], fit_models(B, folds, COLS25, (t0,), "L-b")[t0]
     rows.append({"check": "2020-12 이후 교란 → 2018~2020 예측", "n": len(pa),
                  "max_abs_diff": float(np.abs(pa["prediction"].to_numpy() - pb["prediction"].to_numpy()).max())})
     rng = np.random.default_rng(11)
     for y in (2018, 2019, 2020, 2021):
         p = raw.copy(); w = (p["date"].str[:4] == str(y)) & p["target"].notna()
         p.loc[w, "target"] = rng.normal(0, 0.1, int(w.sum()))
-        a = fit_models(A, [wf_fold(y)], COLS25, ("xgb",), "L")["xgb"]; b = fit_models(build9(p), [wf_fold(y)], COLS25, ("xgb",), "L")["xgb"]
+        a = fit_models(A, [wf_fold(y)], COLS25, (t0,), "L")[t0]; b = fit_models(build9(p), [wf_fold(y)], COLS25, (t0,), "L")[t0]
         rows.append({"check": f"{y}년 수익률 교란 → {y} 예측", "n": len(a),
                      "max_abs_diff": float(np.abs(a["prediction"].to_numpy() - b["prediction"].to_numpy()).max())})
     r = pd.DataFrame(rows); r["pass"] = r["max_abs_diff"] == 0
@@ -390,23 +393,90 @@ def leak(raw, out: Path):
 def pairs(raw, out: Path):
     df = add_pair_terms(raw)
     folds = [wf_fold(y) for y in (2018, 2019, 2020, 2021)]
-    I0 = combo_ics(fit_models(df, folds, BASE, ("xgb",), "A-base"), combos=[])
+    t0 = TREES[0]
+    I0 = combo_ics(fit_models(df, folds, BASE, (t0,), "A-base"), combos=[])
     rows = []
     for k, x, z, _ in PAIRS:
-        I = combo_ics(fit_models(df, folds, BASE + [f"{RANK}I{k}"], ("xgb",), f"A{k}"), combos=[])
-        mean, t, _ = nw((I["xgb"] - I0["xgb"]).dropna().to_numpy())
-        rows.append({"pair": k, "x": x, "z": z, "delta_xgb": mean, "t": t, "p_one": p_one(t)})
+        I = combo_ics(fit_models(df, folds, BASE + [f"{RANK}I{k}"], (t0,), f"A{k}"), combos=[])
+        mean, t, _ = nw((I[t0] - I0[t0]).dropna().to_numpy())
+        rows.append({"pair": k, "x": x, "z": z, "model": t0, "delta": mean, "t": t, "p_one": p_one(t)})
     r = pd.DataFrame(rows); r["p_holm"] = holm(r.set_index("pair")["p_one"]).to_numpy()
-    r.to_csv(out / "X11_pairs_xgb.csv", index=False, encoding="utf-8-sig"); print(r.round(4).to_string(index=False))
+    r.to_csv(out / f"X11_pairs_{t0}.csv", index=False, encoding="utf-8-sig"); print(r.round(4).to_string(index=False))
+
+
+def tvn(raw, out: Path):
+    """학습 구간 IC vs 다음 해 IC (TREES, 16·25)."""
+    df = build9(raw); rows = []
+    for tag, cols in (("16", BASE), ("25", COLS25)):
+        s = slim(df, cols)
+        for y in (2018, 2019, 2020, 2021):
+            d = split_fold(s, wf_fold(y), cols, target="rank", config=DEFAULT_CONFIG)
+            mt = d["meta_train"].assign(target=s.loc[d["X_train"].index, "target"].values)
+            for m in TREES:
+                pv, ms = _fit_predict(m, d, {}, MLP_SEEDS, return_models=True)
+                rows.append({"inputs": tag, "year": y, "model": m,
+                             "ic_train": ic(mt.assign(prediction=ms[0].predict(d["X_train"]))).mean(),
+                             "ic_next": ic(d["meta_valid"].assign(target=d["y_valid"].values, prediction=pv)).mean()})
+    r = pd.DataFrame(rows); r["gap"] = r["ic_train"] - r["ic_next"]
+    r.to_csv(out / "X_train_vs_next.csv", index=False, encoding="utf-8-sig")
+
+
+def rcheck_rf(raw, out: Path, n_rand=30):
+    """(11/25 RF 단일 실행, 사전 기록) R-CHECK 재판정을 Ridge·Ridge+RF 기준으로.
+    선택은 R-CHECK(11/24, Ridge·GBRT 기준)에서 해마다 고른 항을 그대로 쓰고, 평가 모델만 RF로 바꾼다.
+    B2-a는 계산량 때문에 시드 30개(R-CHECK와 같은 시드 0~29 → 같은 항)."""
+    df = build_all(raw); t0 = TREES[0]; J = ("ridge", f"ridge+{t0}")
+    sel = json.loads(Path("/home/claude/work/recheck/B1_selected.json").read_text(encoding="utf-8"))
+    base_dir = Path("/home/claude/work/xswap")
+    f = out / "X9_wf_monthly.csv"
+    if not f.exists():
+        P = {m: [] for m in ("ridge", t0)}
+        for y in (2019, 2020, 2021):
+            Q = fit_models(df, [wf_fold(y)], BASE + sel[str(y)]["cols"], ("ridge", t0), tag="X9-wf")
+            for m in P:
+                P[m].append(Q[m])
+        combo_ics({m: pd.concat(v) for m, v in P.items()}, combos=[f"ridge+{t0}"]).to_csv(f)
+    W = pd.read_csv(f, index_col=0, dtype={0: str})
+    I16 = pd.read_csv(base_dir / "X_monthly_16.csv", index_col=0, dtype={0: str})
+    I25 = pd.read_csv(base_dir / "X_monthly_25.csv", index_col=0, dtype={0: str})
+    rows = []
+    for m in list(W.columns) + ["judge"]:
+        cols = list(J) if m == "judge" else [m]
+        dw = (W[cols] - I16.loc[W.index, cols]).mean(axis=1); d9 = (I25.loc[W.index, cols] - I16.loc[W.index, cols]).mean(axis=1)
+        mw, tw, se = nw(dw.to_numpy()); m9, t9, _ = nw(d9.to_numpy())
+        rows.append({"model": m, "gain_fixed9": m9, "t_fixed9": t9, "gain_wf": mw, "t_wf": tw, "p_one_wf": p_one(tw),
+                     "ratio": mw / m9 if m9 else np.nan, "ci_lo": mw - 1.96 * se, "ci_hi": mw + 1.96 * se,
+                     **{f"gain_wf_{y}": dw[dw.index.str[:4] == str(y)].mean() for y in (2019, 2020, 2021)}})
+    pd.DataFrame(rows).to_csv(out / "X9_B1_table.csv", index=False, encoding="utf-8-sig")
+    f = out / "X9_B2a.csv"
+    s = df[df["date"] >= "2015-07"]
+    folds = [wf_fold(y) for y in (2018, 2019, 2020, 2021)]
+    def metric(cols):
+        I = combo_ics(fit_models(s, folds, cols, ("ridge", t0), tag="B2a"), combos=[f"ridge+{t0}"])
+        return float(pd.DataFrame({m: I[m] - I16.loc[I.index, m] for m in J}).mean(axis=1).mean())
+    rows = pd.read_csv(f).to_dict("records") if f.exists() else []
+    have = {r["tag"] for r in rows}
+    if "actual9" not in have:
+        rows.append({"tag": "actual9", "metric": metric(COLS25)})
+    for sd in range(n_rand):
+        if f"rand{sd}" in have:
+            continue
+        rng = np.random.default_rng(1000 + sd)
+        pick = [ALL_TERC[i] for i in rng.choice(len(ALL_TERC), 8, replace=False)]
+        rows.append({"tag": f"rand{sd}", "metric": metric(BASE + [tcol(x, z) for x, z in pick] + [REG[rng.integers(len(REG))]])})
+        pd.DataFrame(rows).to_csv(f, index=False); print(f"[B2a] {sd + 1}/{n_rand}", flush=True)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("step"); ap.add_argument("--panel", required=True); ap.add_argument("--out", required=True)
+    ap.add_argument("--trees", default="gbrt,xgb")
     a = ap.parse_args(argv)
+    global TREES
+    TREES = tuple(a.trees.split(","))
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     fn = {"base": base, "single": single, "ni": ni, "fold3": fold3, "perm": perm, "placebo": placebo,
-          "bundle": bundle, "rcheck": rcheck, "leak": leak, "pairs": pairs}[a.step]
+          "bundle": bundle, "rcheck": rcheck, "leak": leak, "pairs": pairs, "tvn": tvn, "rcheck_rf": rcheck_rf}[a.step]
     fn(load_panel(a.panel), out)
 
 
