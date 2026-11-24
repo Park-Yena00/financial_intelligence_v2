@@ -34,6 +34,11 @@ DEFAULT_PARAMS = {   # 확정(2026-11-12): 탐색 없이 이 값 사용 (한계�
     "gbrt": {"max_iter": 200, "learning_rate": 0.05, "max_depth": 3, "early_stopping": False, "random_state": 0},
     "rf": {"n_estimators": 300, "max_depth": 6, "min_samples_leaf": 200, "n_jobs": -1, "random_state": 0},
     "mlp": {"hidden_layer_sizes": (32, 16), "alpha": 1e-3, "max_iter": 200, "random_state": 0},
+    # 2026-11-25 X-SWAP: XGB-A(판정용, GBRT와 같은 트리 수·깊이·학습률, 나머지는 xgboost 기본값), XGB-B(참고, 라이브러리 기본값)
+    "xgb": {"n_estimators": 200, "max_depth": 3, "learning_rate": 0.05, "tree_method": "hist",
+            "random_state": 0, "n_jobs": 1},
+    "xgb_lib": {"n_estimators": 100, "max_depth": 6, "learning_rate": 0.3, "tree_method": "hist",
+                "random_state": 0, "n_jobs": 1},
 }
 MODEL_NAMES = ["rank_average", *DEFAULT_PARAMS]
 MLP_SEEDS = (0, 1, 2, 3, 4)   # 확정(2026-11-12): MLP는 이 시드들의 예측 평균
@@ -72,8 +77,12 @@ def make_model(name: str = "ridge", representation: str = "raw",
             steps.append(("scale", StandardScaler()))
     else:
         raise ValueError("representation은 'raw' 또는 'rank'")
-    est = {"ridge": Ridge, "gbrt": HistGradientBoostingRegressor,
-           "rf": RandomForestRegressor, "mlp": MLPRegressor}[name](**p)
+    if name in ("xgb", "xgb_lib"):
+        from xgboost import XGBRegressor   # xgboost-cpu 3.4.1 (오프라인 설치, requirements 참조)
+        est = XGBRegressor(**p)
+    else:
+        est = {"ridge": Ridge, "gbrt": HistGradientBoostingRegressor,
+               "rf": RandomForestRegressor, "mlp": MLPRegressor}[name](**p)
     return Pipeline(steps + [("model", est)])
 
 
