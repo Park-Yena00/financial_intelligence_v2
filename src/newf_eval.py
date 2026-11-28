@@ -23,7 +23,7 @@ from src.recheck import build9
 
 YEARS = (2017, 2018, 2019, 2020, 2021)
 FOLDS = [wf_fold(y) for y in YEARS]
-NEW_SIGN = {"for_inst_flow_1m": 1, "indiv_flow_1m": -1, "intraday_ret_1m": -1, "overnight_ret_1m": 1, "vol_3m": -1,
+NEW_SIGN = {"gpa": 1, "accruals": -1, "cfp": 1, "for_inst_flow_1m": 1, "indiv_flow_1m": -1, "intraday_ret_1m": -1, "overnight_ret_1m": 1, "vol_3m": -1,
             "MAX1": -1, **{f"MAX{n}_{k}": -1 for n in (2, 3, 4, 5) for k in "SC"}, "MAX": -1}
 MAXV = ["MAX1"] + [f"MAX{n}_{k}" for n in (2, 3, 4, 5) for k in "SC"]
 NEW5 = ["for_inst_flow_1m", "indiv_flow_1m", "intraday_ret_1m", "overnight_ret_1m", "vol_3m"]
@@ -276,15 +276,59 @@ def add25(df, out: Path):
     print(T[T["model"] == "judge"].round(4).to_string(index=False))
 
 
+FUND3 = ["gpa", "accruals", "cfp"]
+
+
+def fund3(df, out: Path):
+    """S1: 보류 3개 단일 성능 + 16개(MAX4_S)에 하나씩 추가 + 하나씩 추가 8개의 Holm 최종 보정 (+25개 기준 보고)."""
+    base, ch = base_cols(out)
+    tag = "base16" if ch == "MAX" else f"swap_{ch}"
+    # 단일
+    rows = []
+    for f in FUND3 + ["ROE", "EP", "BM"]:
+        if f not in NEW_SIGN:
+            NEW_SIGN[f] = signs([f])[f]
+        v = factor_ic(df, f, "2017-01", "2021-12"); e = factor_ic(df, f, "2001-01", "2014-12")
+        r = ic_summary(v, f); r["IC_2001_2014"] = e.mean(); r["t_2001_2014"] = nw(e.to_numpy())[1]
+        ds = decile_spread(df, f, "2018-01", "2021-12"); r["LS_V48_monthly"] = ds.mean(); r["t_LS"] = nw(ds.to_numpy())[1]
+        rows.append(r)
+    pd.DataFrame(rows).to_csv(out / "S2_single_fund3.csv", index=False)
+    s = df[(df["date"] >= "2015-07") & df["target"].notna()]
+    cols = [R(f) for f in FUND3 + ["ROE", "EP", "BM", "SIZE", "TURNOVER", "IVOL", "for_inst_flow_1m", "vol_3m"]]
+    C = s.groupby("date")[cols].corr().groupby(level=1).mean().reindex(index=cols, columns=cols)
+    C.index = C.columns = [c[len(RANK):] for c in cols]
+    C.round(3).to_csv(out / "S2_corr_fund3.csv")
+    # 하나씩 추가 (5-1과 같은 기준·모델)
+    T = _add_table(df, out, base, {f: [R(f)] for f in FUND3}, ADD_MODELS, ADD_COMBOS, ADD_JUDGE, tag, "add1")
+    T.to_csv(out / "A4_add_one_fund3.csv", index=False)
+    # Holm 최종 보정 (8개, 판정 지표)
+    A1 = pd.read_csv(out / "A1_add_one.csv")
+    J = pd.concat([A1[(A1["model"] == "judge") & A1["spec"].isin(NEW5)], T[T["model"] == "judge"]], ignore_index=True)
+    plc = A1[(A1["model"] == "judge") & A1["spec"].str.startswith("PLC")]["V48"].max()
+    J["p_holm_8"] = holm(J.set_index("spec")["p_one_V48"]).to_numpy()
+    J["placebo_max_V48"] = plc
+    J["single_adopt"] = (J["p_holm_8"] < 0.05) & J["pass"] & (J["V48"] > plc)
+    J.to_csv(out / "A5_add_one_holm8.csv", index=False)
+    # 25개 기준 (보고)
+    d = build9(df)
+    b25 = [R(ch) if x == R("MAX") else x for x in COLS25]
+    T25 = _add_table(d, out, b25, {f: [R(f)] for f in FUND3}, MAX_MODELS, ["ridge+gbrt", "ridge+rf"],
+                     ["ridge", "ridge+gbrt", "ridge+rf"], "base25" if ch == "MAX" else f"base25_{ch}", "add25")
+    T25.to_csv(out / "A6_add_one_25_fund3.csv", index=False)
+    print(pd.DataFrame(rows).round(4).to_string(index=False))
+    print(J[["spec", "V48", "t_V48", "p_one_V48", "p_holm_8", "V36", "V24", "years_pos", "pass", "single_adopt"]].round(4).to_string(index=False))
+    print(T25[T25["model"] == "judge"].round(4).to_string(index=False))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["maxcmp", "dropmax", "single", "add1", "bundle", "add25"])
+    ap.add_argument("step", choices=["maxcmp", "dropmax", "single", "add1", "bundle", "add25", "fund3"])
     ap.add_argument("--panel", default="/home/claude/work/newf/factor_panel_newf_2001-2021.csv.gz")
     ap.add_argument("--out", default="/home/claude/work/newf_eval")
     a = ap.parse_args(argv)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     df = load_panel(a.panel)
-    {"maxcmp": maxcmp, "dropmax": dropmax, "single": single, "add1": add1, "bundle": bundle, "add25": add25}[a.step](df, out)
+    {"maxcmp": maxcmp, "dropmax": dropmax, "single": single, "add1": add1, "bundle": bundle, "add25": add25, "fund3": fund3}[a.step](df, out)
 
 
 if __name__ == "__main__":

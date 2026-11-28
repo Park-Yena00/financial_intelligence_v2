@@ -89,3 +89,27 @@ def test_last_day_limit_up_not_extended():
     row = out[out["month"] == str(m)].iloc[0]
     assert np.isclose(row["MAX1"], 0.30)
     assert np.isclose(row["MAX2_S"], 0.301)
+
+
+def test_fund_factor_timing_and_values():
+    """분기 레코드는 발표일 다음 달 행부터 반영되고, gpa·accruals·cfp가 정의대로 계산된다."""
+    from src.factors.newf_fund import build_fund_newf
+    months = pd.period_range("2019-01", "2020-12", freq="M").astype(str)
+    panel = pd.DataFrame({"date": months, "asset_id": "000001", "raw_mcap": 1e12})
+    q_ends = ["2019-03-31", "2019-06-30", "2019-09-30", "2019-12-31", "2020-03-31"]
+    avail = ["2019-05-10", "2019-08-10", "2019-11-10", "2020-02-20", "2020-05-15"]
+    rows = []
+    for i, (pe, av) in enumerate(zip(q_ends, avail)):
+        fy, fq = int(pe[:4]), (int(pe[5:7]) // 3)
+        for item, v, cum in (("gp", 10.0 + i, False), ("oi", 4.0, False), ("cfo", 3.0, False), ("total_assets", 100.0 + i, True)):
+            rows.append({"asset_id": "000001", "fiscal_year": fy, "fiscal_quarter": fq, "period_end": pe, "item": item,
+                         "value": v * 1e9, "available_at": av, "is_cumulative": cum, "basis": "primary"})
+    out = build_fund_newf(panel, pd.DataFrame(rows))
+    out.index = panel["date"]
+    # 2019-12 기간(4번째 분기)은 2020-02-20 발표 -> 2020-03 행부터. TTM gp = 10+11+12+13 = 46, 자산 103
+    assert np.isnan(out.loc["2020-02", "gpa"])
+    assert np.isclose(out.loc["2020-03", "gpa"], 46 / 103)
+    # 2020-03 기간은 2020-05-15 발표 -> 2020-06 행부터. TTM gp = 11+12+13+14 = 50, 자산 104
+    assert np.isclose(out.loc["2020-05", "gpa"], 46 / 103) and np.isclose(out.loc["2020-06", "gpa"], 50 / 104)
+    assert np.isclose(out.loc["2020-06", "accruals"], (16 - 12) / 104)
+    assert np.isclose(out.loc["2020-06", "cfp"], 12e9 / 1e12)

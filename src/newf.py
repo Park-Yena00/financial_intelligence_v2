@@ -147,9 +147,38 @@ def leak(a):
     (out / "newf_leak.json").write_text(json.dumps(rep, indent=1)); print(rep)
 
 
+def fund(a):
+    """보류 3개(gpa·accruals·cfp) 계산 후 newf 패널에 추가 (2026-11-28)."""
+    from src.factors.newf_fund import FUND_COLS, build_fund_newf, fund_records
+    src, out = Path(a.src), Path(a.out)
+    L = {n: _cut(pd.read_pickle(src / f"{n}.pkl")) for n in ("gp", "oi", "cf", "tassets", "equity_all", "avail_e")}
+    rec, st = fund_records(L["gp"], L["oi"], L["cf"], L["tassets"], L["equity_all"], L["avail_e"])
+    rec.to_csv(out / "fund_newf_records.csv.gz", index=False)
+    panel = load_data(a.raw, include_test=False)
+    f = build_fund_newf(panel, rec)
+    m = pd.concat([panel[["date", "asset_id"]], f], axis=1)
+    pp = out / "factor_panel_newf_2001-2021.csv.gz"
+    df = pd.read_csv(pp, dtype={"asset_id": str, "date": str})
+    df = df.drop(columns=[c for c in df.columns if any(c == f"f_{k}_{x}" for k in ("raw", "rank") for x in FUND_COLS)])
+    df = df.merge(m, on=["date", "asset_id"], how="left")
+    c = DEFAULT_CONFIG
+    for x in FUND_COLS:
+        v = df[x].replace([np.inf, -np.inf], np.nan)
+        df[f"f_raw_{x}"] = winsorize_by_month(v, df["date"], c.winsor_lower, c.winsor_upper)
+        df[f"f_rank_{x}"] = rank_by_month(v, df["date"], c.rank_low, c.rank_high)
+    df = df.drop(columns=FUND_COLS)
+    if df["date"].max() >= "2022-01":
+        raise AssertionError
+    df.to_csv(pp, index=False)
+    s = df[(df["date"] >= "2015-07") & df["ret_t"].notna()]
+    rep = {"stats": st, "missing_pct_2015_07": {x: round(100 * s[f"f_raw_{x}"].isna().mean(), 2) for x in FUND_COLS}}
+    (out / "fund_newf_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    print(json.dumps(rep, ensure_ascii=False, default=str)[:1500])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["build", "check", "leak"])
+    ap.add_argument("step", choices=["build", "check", "leak", "fund"])
     ap.add_argument("--daily", default="data/external/standard/daily.csv")
     ap.add_argument("--src", default="/home/claude/work/newf")
     ap.add_argument("--cache", default="/home/claude/work")
@@ -157,7 +186,7 @@ def main(argv=None):
     ap.add_argument("--panel", default="/home/claude/work/handoff/factor_panel_2001-2021.csv.gz")
     ap.add_argument("--out", default="/home/claude/work/newf")
     a = ap.parse_args(argv)
-    {"build": build, "check": check, "leak": leak}[a.step](a)
+    {"build": build, "check": check, "leak": leak, "fund": fund}[a.step](a)
 
 
 if __name__ == "__main__":
