@@ -356,7 +356,7 @@ def main(argv=None):
     summarize(OUT)
     if a.null:
         N = pd.concat([pd.read_csv(f) for f in sorted(OUT.glob("null_*.csv"))], ignore_index=True)
-        N = N[N["form"] == "_count"]
+        N = N[N["form"] == "_count"].astype({"disc": int, "conf": int})
         N.groupby("variant")[["disc", "conf"]].describe().to_csv(OUT / "C3_null_counts.csv")
         print(N.groupby("variant")[["disc", "conf"]].mean())
 
