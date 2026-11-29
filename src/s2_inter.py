@@ -104,6 +104,23 @@ def passed_terms():
     return S[S["conf"]]["term"].tolist()
 
 
+def modelcheck9(df):
+    """(보고 전용) F24 + 9개 항 위에 통과 항 추가 — modelcheck 뒷부분만 다시 실행."""
+    terms = passed_terms()
+    d = add_terms(df, terms + NINE)
+    b9 = F24 + [col(t) for t in NINE]
+    I9 = combo_ics(preds(d, b9, ("ridge", "gbrt", "rf"), "s2_F24_9", EVAL), combos=["ridge+gbrt", "ridge+rf"])
+    extra = [t for t in terms if t not in NINE]
+    rr = []
+    for t in extra + ["ALL_PASSED"]:
+        cols = b9 + ([col(t)] if t != "ALL_PASSED" else [col(x) for x in extra])
+        tag = "s2_int9_" + (col(t)[len(R):] if t != "ALL_PASSED" else "ALL")
+        I = combo_ics(preds(d, cols, ("ridge", "gbrt", "rf"), tag, EVAL), combos=["ridge+gbrt", "ridge+rf"])
+        rr.append(diff_row(judge(I, ADD_JUDGE), judge(I9, ADD_JUDGE), t))
+    pd.DataFrame(rr).to_csv(OUT / "S2_6_modelcheck_on_F24_9.csv", index=False)
+    print(pd.DataFrame(rr).round(4).to_string(index=False))
+
+
 def modelcheck(df):
     terms = passed_terms()
     d = add_terms(df, terms + NINE)
@@ -133,8 +150,9 @@ def modelcheck(df):
         b9 = F24 + [col(t) for t in NINE]
         P9 = preds(d, b9, ("ridge", "gbrt", "rf"), "s2_F24_9", EVAL); I9 = combo_ics(P9, combos=["ridge+gbrt", "ridge+rf"])
         rr = []
-        for t in terms + ["ALL_PASSED"]:
-            cols = b9 + ([col(t)] if t != "ALL_PASSED" else [col(x) for x in terms])
+        extra = [t for t in terms if t not in NINE]          # 9개 항과 겹치는 통과 항은 이미 기준에 들어 있음
+        for t in extra + ["ALL_PASSED"]:
+            cols = b9 + ([col(t)] if t != "ALL_PASSED" else [col(x) for x in extra])
             tag = "s2_int9_" + (col(t)[len(R):] if t != "ALL_PASSED" else "ALL")
             I = combo_ics(preds(d, cols, ("ridge", "gbrt", "rf"), tag, EVAL), combos=["ridge+gbrt", "ridge+rf"])
             rr.append(diff_row(judge(I, ADD_JUDGE), judge(I9, ADD_JUDGE), t))
@@ -295,11 +313,11 @@ def leak(df):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["screen", "modelcheck", "wf", "random", "shuffle", "tvn", "leak"])
+    ap.add_argument("step", choices=["screen", "modelcheck", "modelcheck9", "wf", "random", "shuffle", "tvn", "leak"])
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     df = load_panel(PANEL)
-    {"screen": screen, "modelcheck": modelcheck, "wf": wf, "random": random_baseline, "shuffle": shuffle,
+    {"screen": screen, "modelcheck": modelcheck, "modelcheck9": modelcheck9, "wf": wf, "random": random_baseline, "shuffle": shuffle,
      "tvn": tvn, "leak": leak}[a.step](df)
 
 
