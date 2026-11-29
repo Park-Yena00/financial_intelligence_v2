@@ -176,9 +176,36 @@ def fund(a):
     print(json.dumps(rep, ensure_ascii=False, default=str)[:1500])
 
 
+def maxn(a):
+    """S2-10(보고 전용): 연속 N거래일 단순 합산 누적맥스 N = 1~20 (20거래일 창, t−1월 마지막 거래일에서 끝남)."""
+    from src.factors.newf import MIN_VALID, WIN, month_windows
+    d = load_inputs(Path(a.src), Path(a.cache))
+    r = d["ret_pct"].to_numpy(float) / 100.0
+    r = np.where(r > -1, r, np.nan)
+    valid = np.isfinite(r) & (d["volume"].to_numpy(float) > 0)
+    rv = np.where(valid, r, np.nan)
+    cols = [c[1:] if c.startswith("A") and len(c) == 7 else c for c in d["ret_pct"].columns]
+    rows = []
+    for m, pos in month_windows(d["ret_pct"].index, WIN).items():
+        Rw = rv[pos]; ok = np.isfinite(Rw).sum(axis=0) >= MIN_VALID
+        res = np.full((len(cols), 20), np.nan)
+        for j in np.flatnonzero(ok):
+            x = Rw[:, j][np.isfinite(Rw[:, j])]
+            cs = np.concatenate([[0.0], np.cumsum(x)])
+            for n in range(1, 21):
+                if x.size >= n:
+                    res[j, n - 1] = (cs[n:] - cs[:-n]).max()
+        rows.append(pd.DataFrame(res, columns=[f"MAXN{n}" for n in range(1, 21)]).assign(
+            asset_id=cols, date=str(m + 1)))
+    out = pd.concat(rows, ignore_index=True)
+    out = out[out["date"] <= "2021-12"]
+    out.to_csv(Path(a.out) / "maxn_monthly.csv.gz", index=False)
+    print(out.shape)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["build", "check", "leak", "fund"])
+    ap.add_argument("step", choices=["build", "check", "leak", "fund", "maxn"])
     ap.add_argument("--daily", default="data/external/standard/daily.csv")
     ap.add_argument("--src", default="/home/claude/work/newf")
     ap.add_argument("--cache", default="/home/claude/work")
@@ -186,7 +213,7 @@ def main(argv=None):
     ap.add_argument("--panel", default="/home/claude/work/handoff/factor_panel_2001-2021.csv.gz")
     ap.add_argument("--out", default="/home/claude/work/newf")
     a = ap.parse_args(argv)
-    {"build": build, "check": check, "leak": leak, "fund": fund}[a.step](a)
+    {"build": build, "check": check, "leak": leak, "fund": fund, "maxn": maxn}[a.step](a)
 
 
 if __name__ == "__main__":
