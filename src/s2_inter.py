@@ -171,7 +171,7 @@ def wf(df):
     for Yr in (2019, 2020, 2021):
         prior = [i for i, m in enumerate(D.months) if m <= f"{Yr - 1}-12"]
         k = round(0.6 * len(prior)); di, ci = prior[:k], prior[k:]
-        L = list(range(2017, Yr)); kk = math.ceil(0.6 * len(L))
+        L = list(range(2017, Yr)); kk = min(math.ceil(0.6 * len(L)), len(L) - 1)   # 확인용 예측 연도 최소 1개
         S = stats_for(D, Y, di, ci, tuple(L[:kk]), tuple(L[kk:]))
         sel = S[S["conf"]]["term"].tolist()
         g = 0.0
