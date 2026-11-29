@@ -282,7 +282,7 @@ def tvn(df):
 # ---------------------------------------------------------------- 7-6 누수 교란
 
 def leak(df):
-    terms = passed_terms() + NINE
+    terms = list(dict.fromkeys(passed_terms() + NINE))      # 9개 항과 겹치는 통과 항은 한 번만
     cols = F24 + [col(t) for t in terms]
     rng = np.random.default_rng(31)
     def run(dd, years):
