@@ -133,7 +133,7 @@ def _inner_judge(df, cols, Y, cache):
 def stepwise(df, eps: float):
     out = []
     cache_f = OUT / "S2_4_inner_cache.json"
-    cache = {tuple(json.loads(k)): v for k, v in json.loads(cache_f.read_text()).items()} if cache_f.exists() else {}
+    cache = {(json.loads(k)[0], tuple(json.loads(k)[1])): v for k, v in json.loads(cache_f.read_text()).items()} if cache_f.exists() else {}
     def save():
         cache_f.write_text(json.dumps({json.dumps([k[0], list(k[1])]): v for k, v in cache.items()}))
     new = [R + f for f in NEW8]
