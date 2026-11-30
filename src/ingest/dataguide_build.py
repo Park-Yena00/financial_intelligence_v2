@@ -185,7 +185,7 @@ def _yyyymmdd(x: pd.DataFrame) -> pd.DataFrame:
     return d.unstack()
 
 
-def _runs(values: pd.Series, avail: pd.Series | None, length: int) -> pd.Series:
+def _runs(values: pd.Series, avail: pd.Series | None, length: int, chunk_from: str = "end") -> pd.Series:
     """한 종목의 월별 값 -> 회계기간 번호. 값(또는 발표일)이 바뀌는 곳에서 새 기간이 시작한다.
 
     DataGuide '달력기준' 월별 출력은 그 달이 속한 회계기간 값을 반복해서 보여 준다.
@@ -197,12 +197,14 @@ def _runs(values: pd.Series, avail: pd.Series | None, length: int) -> pd.Series:
     if avail is not None:
         key = key + "|" + avail.astype("float64").fillna(-1).astype(str)
     run = (key != key.shift()).cumsum()
-    pos_from_end = run.groupby(run).cumcount(ascending=False)
-    return run.astype(str) + "_" + (pos_from_end // length).astype(str)
+    # chunk_from="start": 긴 동일값 구간을 앞에서부터 자른다(이후 달 값에 영향받지 않음, 2026-12-01 배당 팩터부터).
+    # 기본 "end"는 기존 팩터 재현용으로 유지(구간 끝이 미래 값에 따라 달라질 수 있음 — 발표일 결측 구간에서만).
+    pos = run.groupby(run).cumcount(ascending=(chunk_from == "start"))
+    return run.astype(str) + "_" + (pos // length).astype(str)
 
 
 def _quarter_frame(values: pd.DataFrame, avail: pd.DataFrame, item: str, scale: float,
-                   annual: bool, fy_end_month: dict | None = None) -> tuple[pd.DataFrame, dict]:
+                   annual: bool, fy_end_month: dict | None = None, chunk_from: str = "end") -> tuple[pd.DataFrame, dict]:
     """달력월 행 -> (종목, 회계기간) 레코드. 기간은 값·발표일이 바뀌는 지점으로 나눈다(_runs).
 
     period_end = 기간 마지막 달의 말일, available_at = 그 달 행의 발표일.
@@ -220,7 +222,7 @@ def _quarter_frame(values: pd.DataFrame, avail: pd.DataFrame, item: str, scale: 
         av = a_num[code]
         # 연간 값(자본)은 발표일 자료가 분기별이라 발표일로 나누면 안 된다 -> 값만으로 기간을 나누고,
         # 발표일은 기간 마지막 달(결산월) 행의 값(= 사업보고서 발표일)을 쓴다.
-        seg = _runs(v, None if annual else av, length)
+        seg = _runs(v, None if annual else av, length, chunk_from)
         df = pd.DataFrame({"value": v.values, "avail": av.values, "seg": seg.values, "pe": month_end})
         last = df.groupby("seg", sort=False).tail(1)
         size = df.groupby("seg", sort=False).size().reindex(last["seg"]).values
