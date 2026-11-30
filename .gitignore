@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+.vscode/
+
+# datasets / outputs
+data/*
+!data/README.md
+!data/CHECKSUMS.txt
+outputs/
+
+# agent rules
+.cursor/

@@ -1,0 +1,8 @@
+file,sheet,item_code,item_name,standard_item,unit,basis,frequency,period_start,period_end,is_cumulative,includes_delisted,adjusted,disclosure_date_item,asset_id_format,extracted_at,notes
+(예시) fin_quarterly.xlsx,Sheet1,(DataGuide 아이템코드),지배주주순이익,ni_parent,백만원,consolidated,quarterly,2000-03,2025-12,TRUE,TRUE,,FP50000500,A+6자리,2026-11-10,누적/단독 여부와 결산월 기재
+(예시) fin_quarterly.xlsx,Sheet1,(DataGuide 아이템코드),지배주주지분,equity_parent,백만원,consolidated,quarterly,2000-03,2025-12,FALSE,TRUE,,FP50000500,A+6자리,2026-11-10,
+(예시) daily_trade.xlsx,Sheet1,(DataGuide 아이템코드),거래량,volume,주,,daily,2000-01-01,2025-12-31,,TRUE,,,A+6자리,2026-11-10,
+(예시) daily_trade.xlsx,Sheet2,(DataGuide 아이템코드),수익률(수정주가),ret,%,,daily,2000-01-01,2025-12-31,,TRUE,TRUE,,A+6자리,2026-11-10,% 단위면 파서에서 /100
+(예시) daily_trade.xlsx,Sheet3,(DataGuide 아이템코드),상장주식수,shares,주,,daily,2000-01-01,2025-12-31,,TRUE,,,A+6자리,2026-11-10,
+(예시) daily_trade.xlsx,Sheet4,(DataGuide 아이템코드),상한가/하한가 여부,upper_hit/lower_hit,,,daily,2000-01-01,2025-12-31,,TRUE,,,A+6자리,2026-11-10,있으면 MAX 근사판정 대신 사용
+(예시) market.xlsx,Sheet1,(DataGuide 아이템코드),KOSPI 수익률,mkt_ret,%,,daily,2000-01-01,2025-12-31,,,,,,2026-11-10,

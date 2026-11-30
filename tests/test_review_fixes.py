@@ -1,0 +1,170 @@
+"""2차 검토에서 고친 항목의 회귀 테스트."""
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import main as entry
+from src.data_loader import PipelineConfig
+from src.data_loader import load_data
+from src.features import REGISTRY, resolve
+from src.features import build_beta, build_turnover_max
+from src.data_loader import ExternalData
+from src.features import build_feature_table
+from src.model import make_train_target, split_final
+from src.features import feature_columns
+from src.data_loader import to_bool
+from src.data_loader import write_raw_dir
+from tests.helpers import make_panel, row
+
+
+class TestBoolAndScale(unittest.TestCase):
+    def test_to_bool_handles_nan_and_strings(self):
+        s = pd.Series(["TRUE", "False", np.nan, 0, 1.0, "N"], dtype=object)
+        self.assertEqual(to_bool(s, default=False).tolist(), [True, False, False, False, True, False])
+        with self.assertRaises(ValueError):
+            to_bool(pd.Series(["maybe"]))
+
+    def test_percent_returns_rejected(self):
+        p = make_panel({"000020": [0.0] * 3}, start="2015-05")
+        days = pd.bdate_range("2015-05-01", "2015-05-31")
+        d = pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "asset_id": "000020",
+                          "ret": np.linspace(-5, 5, len(days)), "volume": 1.0})
+        with self.assertRaises(ValueError):
+            build_turnover_max(p, ExternalData(daily=d), PipelineConfig())
+
+    def test_nan_flags_are_not_limit_hits(self):
+        p = make_panel({"000020": [0.0] * 3}, start="2015-05")
+        days = pd.bdate_range("2015-05-01", "2015-05-31")
+        d = pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "asset_id": "000020", "ret": 0.0, "volume": 1.0,
+                          "upper_hit": [np.nan] * len(days), "lower_hit": [np.nan] * len(days)})
+        f = build_turnover_max(p, ExternalData(daily=d), PipelineConfig(min_trading_days=5))
+        f["date"], f["asset_id"] = p["date"], p["asset_id"]
+        self.assertEqual(row(f, "000020", "2015-06")["MAX"], 0.0)
+        self.assertEqual(row(f, "000020", "2015-06")["UP_LHR"], 0.0)
+
+
+class TestBetaExcludesHalts(unittest.TestCase):
+    def test_zero_volume_days_excluded(self):
+        p = make_panel({"000020": [0.0] * 15}, start="2010-01")
+        days = pd.bdate_range("2010-01-01", "2011-03-31")
+        x = np.random.default_rng(0).normal(0, 0.01, len(days))
+        market = pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "mkt_ret": x + 2.0 / 100 / 365, "rf_annual_pct": 2.0})
+        ret = 1.3 * x + 2.0 / 100 / 365
+        vol = np.ones(len(days))
+        ret[::3], vol[::3] = 0.0, 0.0                         # 거래정지일: 수익률 0, 거래량 0
+        daily = pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "asset_id": "000020", "ret": ret, "volume": vol})
+        f = build_beta(p, ExternalData(daily=daily, market_daily=market),
+                       PipelineConfig(beta_window_months=12, beta_min_days=100))
+        f["date"], f["asset_id"] = p["date"], p["asset_id"]
+        self.assertAlmostEqual(row(f, "000020", "2011-01")["BETA"], 1.3, places=8)
+
+
+class TestRegistryDefaults(unittest.TestCase):
+    def test_aux_excluded_by_default_but_selectable(self):
+        names, _ = resolve(None, ("daily",))
+        self.assertNotIn("UP_LHR", names)
+        names, _ = resolve(["UP_LHR", "DOWN_LHR"], ("daily",))
+        self.assertEqual(names, ["UP_LHR", "DOWN_LHR"])
+        self.assertEqual(REGISTRY["MAX"].sign, -1)
+
+
+class TestTargetsAndFinal(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.dir = Path(self._t.name)
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def test_rank_target_is_within_month(self):
+        tr = pd.DataFrame({"date": ["a", "a", "a", "b", "b"], "target": [0.1, 0.3, 0.2, -5.0, 5.0]})
+        y = make_train_target(tr, "rank")
+        self.assertEqual(y.tolist(), [-0.5, 0.5, 0.0, -0.5, 0.5])
+
+    # 합성 데이터 전용: Test 잠금(TEST_LOCKED)을 이 테스트 안에서만 풀어 Test 관련 로직을 검사한다
+    @mock.patch("src.data_loader.TEST_LOCKED", False)
+    def test_split_final_keeps_all_test_rows(self):
+        panel = load_data(str(write_raw_dir(self.dir / "raw", n_assets=12, include_test=True)), include_test=True)
+        feat, _ = build_feature_table(panel, None, verbose=False)
+        d = split_final(feat, feature_columns(feat, "rank"))
+        self.assertEqual(d["meta_valid"]["date"].min(), "2022-01")
+        self.assertEqual(len(d["X_valid"]), (feat["period"] == "test").sum())   # 결측 종목도 예측 대상
+        self.assertEqual(d["meta_train"]["date"].max(), "2021-12")
+
+    def test_split_final_requires_test_rows(self):
+        panel = load_data(str(write_raw_dir(self.dir / "raw2", n_assets=12, include_test=False)))
+        feat, _ = build_feature_table(panel, None, verbose=False)
+        with self.assertRaises(ValueError):
+            split_final(feat, feature_columns(feat, "rank"))
+
+    def test_final_requires_confirmation(self):
+        with self.assertRaises(SystemExit):
+            entry.run(entry.parse_args(["--demo", "--final", "--out", str(self.dir)]))
+
+    # 합성 데이터 전용: Test 잠금(TEST_LOCKED)을 이 테스트 안에서만 풀어 Test 관련 로직을 검사한다
+    @mock.patch("src.data_loader.TEST_LOCKED", False)
+    def test_final_mode_runs(self):
+        out = entry.run(entry.parse_args(["--demo", "--final", "--confirm-test-access", "--train-start", "2015-07",
+                                          "--models", "rank_average,ridge", "--out", str(self.dir)]))
+        s = pd.read_csv(out / "summary.csv")
+        self.assertEqual(set(s["fold"]), {"final"})
+        self.assertTrue((out / "predictions_test.csv.gz").exists())
+        self.assertTrue((out / "model_vs_rank_average.csv").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestDisclosureAndAnalysis(unittest.TestCase):
+    def test_disclosure_asof_window_and_month_end(self):
+        from src.features import disclosure_scores_to_panel
+        p = make_panel({"000020": [0.0] * 30}, start="2015-01")
+        s = pd.DataFrame({"asset_id": ["000020"] * 3, "score_name": "event", "value": [2.0, 4.0, 1.0],
+                          "available_at": ["2015-03-10", "2015-05-31", "2016-08-01"]})
+        cfg = PipelineConfig(disclosure_available_from="2015-01", disclosure_window_months=12)
+        x = disclosure_scores_to_panel(p, s, "event", cfg)
+        get = lambda m: x[p["date"] == m].iloc[0]
+        self.assertEqual(get("2015-03"), 0.0)          # 3/10 공시 -> 4월부터
+        self.assertEqual(get("2015-04"), 2.0)
+        self.assertEqual(get("2015-06"), 2.0)          # 5/31(월말) 공시 -> 7월부터
+        self.assertEqual(get("2015-07"), 4.0)
+        self.assertEqual(get("2016-04"), 4.0)          # 2015-04 사용 공시는 12개월 창 밖, 7월분은 안
+        self.assertEqual(get("2016-07"), 0.0)          # 창 밖
+        self.assertEqual(get("2016-09"), 1.0)
+
+    def test_disc_scale_low_is_risky(self):
+        """데사 척도(0 = 고위험, 5 = 위험 신호 없음): 창 안 최솟값, 공시 없음 5, 전부 NaN이면 NaN."""
+        from src.features import DISCLOSURE_SPECS, build_disclosure_factors
+        from src.features import REGISTRY
+        self.assertEqual(DISCLOSURE_SPECS["DISC"], ("disc", "min", 5.0))
+        self.assertEqual(REGISTRY["DISC"].sign, +1)
+        self.assertNotIn("DISC_RISK_LLM", REGISTRY)
+        p = make_panel({"000020": [0.0] * 30, "000030": [0.0] * 30}, start="2015-01")
+        s = pd.DataFrame({"asset_id": ["000020", "000020", "000030"], "score_name": "disc",
+                          "value": [4.0, 1.5, np.nan],
+                          "available_at": ["2015-03-10", "2015-06-10", "2015-03-10"]})
+        cfg = PipelineConfig(disclosure_available_from="2015-01", disclosure_window_months=12)
+        ext = type("E", (), {"extra": {"disclosure": s}})()
+        x = build_disclosure_factors(p, ext, cfg)["DISC"]
+        get = lambda a, m: x[(p["asset_id"] == a) & (p["date"] == m)].iloc[0]
+        self.assertEqual(get("000020", "2015-03"), 5.0)     # 공시 없음 -> 5
+        self.assertEqual(get("000020", "2015-04"), 4.0)
+        self.assertEqual(get("000020", "2015-08"), 1.5)     # 더 위험한(낮은) 값
+        self.assertTrue(np.isnan(get("000030", "2015-05"))) # 유효 추정 불가 -> NaN (0점과 구분)
+        self.assertEqual(get("000030", "2015-02"), 5.0)
+
+
+class TestFrozenFactors(unittest.TestCase):
+    def test_frozen_16_match_stage1(self):
+        from src.features import FROZEN_FACTORS, REGISTRY
+        self.assertEqual(len(FROZEN_FACTORS), 16)
+        self.assertTrue(all(f in REGISTRY for f in FROZEN_FACTORS))
+        self.assertFalse(any(REGISTRY[f].group == "disclosure" for f in FROZEN_FACTORS))
+        self.assertNotIn("BETA", FROZEN_FACTORS)          # 직접 계산 Beta 제외(BETA_DG 사용)
+
+
