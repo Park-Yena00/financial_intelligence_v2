@@ -233,8 +233,8 @@ def choose():
 
 
 def run():
-    cal = json.loads((OUT / "calib.json").read_text())
-    m = cal["chosen_m"]; thr = cal[str(m)]["threshold"]
+    ch = json.loads((OUT / "calib2.json").read_text())["chosen"]        # 2차 보정 결과(1차는 조건 미충족)
+    m, thr = ch["m"], ch["threshold"]
     res = {}
     for sheet in ("KRXDn", "KRXn"):
         months = load_data(sheet, "2001-01", "2021-12")
