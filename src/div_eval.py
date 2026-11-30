@@ -99,7 +99,7 @@ def add1(df):
     T = table(d, J0(d), specs)
     T["p_holm_9"] = np.nan
     m = T["spec"].str.startswith("ADD_") & ~T["spec"].str.contains("PLC")
-    T.loc[m, "p_holm_9"] = holm(T.loc[m, "p_one_V48"].to_numpy())
+    T.loc[m, "p_holm_9"] = holm(T.loc[m, "p_one_V48"]).values
     T.to_csv(OUT / "D3_add1.csv", index=False); print(T.round(4).to_string(index=False))
 
 
@@ -271,9 +271,29 @@ def leak(df):
     T.to_csv(OUT / "D9_leak.csv", index=False); print(T.to_string(index=False))
 
 
+# ---------------------------------------------------------------- 4-2 C′·D′ 재계산 (보고, 항 목록 불변)
+
+def cd(df):
+    from src.s2_inter import NINE, add_terms, col
+    rep = json.loads((OUT / "judge_div.json").read_text())
+    Bp = F24 + [R + x for x in rep["B_prime_added"]]
+    terms11 = [t for t in json.loads(Path("/home/claude/work/s2/S2_judge.json").read_text())["terms_candidate"] if t not in NINE]
+    d = add_terms(df, list(dict.fromkeys(NINE + terms11)))
+    base_B = J(d, F24, "s2_F24"); base_Bp = J(d, Bp, "dv_Bprime")
+    specs = {"C(B+9)": (F24 + [col(t) for t in NINE], base_B, "dv_C_B"),
+             "D(B+11)": (F24 + [col(t) for t in terms11], base_B, "dv_D_B"),
+             "B'-B": (Bp, base_B, "dv_Bprime"),
+             "C'(B'+9)": (Bp + [col(t) for t in NINE], base_Bp, "dv_C_Bp"),
+             "D'(B'+11)": (Bp + [col(t) for t in terms11], base_Bp, "dv_D_Bp")}
+    rows = []
+    for name, (cols, base, tag) in specs.items():
+        r = diff_row(J(d, cols, tag), base, name); rows.append(r); print(name, round(r["V48"], 5), flush=True)
+    T = pd.DataFrame(rows); T.to_csv(OUT / "CD_recompute.csv", index=False); print(T.round(4).to_string(index=False))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["single", "add1", "bundle", "drop1", "stepwise", "judge", "tvn", "leak"])
+    ap.add_argument("step", choices=["single", "add1", "bundle", "drop1", "stepwise", "judge", "tvn", "leak", "cd"])
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if a.step == "judge":
@@ -281,4 +301,4 @@ if __name__ == "__main__":
     else:
         df = load_panel(PANEL)
         {"single": single, "add1": add1, "bundle": bundle, "drop1": drop1, "stepwise": stepwise, "tvn": tvn,
-         "leak": leak}[a.step](df)
+         "leak": leak, "cd": cd}[a.step](df)
