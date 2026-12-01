@@ -214,8 +214,55 @@ def modelcheck(df):
     T.to_csv(OUT / "I6_modelcheck.csv", index=False); print(T.round(4).to_string(index=False))
 
 
+def wf(df):
+    """7-1: 해마다 이전 자료를 앞 60%·뒤 40%로 나눠 발견·확인 → 선택 항을 다음 해에 평가 (S2와 동일)."""
+    D = Data(df); Y = [m["ret"] for m in D.M]
+    J0 = J(df, BASE, "dv_Bprime"); fixed = passed(); rows = []
+    for Yr in (2019, 2020, 2021):
+        prior = [i for i, m in enumerate(D.months) if m <= f"{Yr - 1}-12"]
+        k = round(0.6 * len(prior)); di, ci = prior[:k], prior[k:]
+        L = list(range(2017, Yr)); kk = min(math.ceil(0.6 * len(L)), len(L) - 1)
+        S = stats_for(D, Y, di, ci, tuple(L[:kk]), tuple(L[kk:]))
+        sel = S[S["conf"]]["term"].tolist(); g = 0.0
+        if sel:
+            d = add_terms(df, sel)
+            P = preds(d, BASE + [col(t) for t in sel], M3, f"di_wf_{Yr}", EVAL, folds=[wf_fold(Yr)])
+            Jy = judge(combo_ics(P, combos=CMB), JC); g = float((Jy - J0.reindex(Jy.index)).dropna().mean())
+        gf = np.nan
+        if fixed:
+            d = add_terms(df, fixed)
+            Jf = J(d, BASE + [col(t) for t in fixed], "di_ALL_PASSED")
+            dd = (Jf - J0).dropna(); gf = float(dd[dd.index.str[:4] == str(Yr)].mean())
+        rows.append({"year": Yr, "n_selected": len(sel), "selected": ";".join(sel), "wf_gain": g, "fixed_gain": gf})
+        print(rows[-1], flush=True)
+    T = pd.DataFrame(rows); T.to_csv(OUT / "I7_1_wf.csv", index=False)
+    print(T.to_string(index=False), "\n평균 wf_gain:", T["wf_gain"].mean(), "평균 fixed_gain:", T["fixed_gain"].mean())
+
+
+def random_baseline(df, n=100):
+    terms = passed(); M = pd.read_csv(OUT / "I6_modelcheck.csv")
+    actual = float(M[M["spec"] == "ALL_PASSED"]["V48"].iloc[0])
+    forms = [t.split(":")[0] for t in terms]
+    pools = {"PROD": NAMES[:NP], "TERC": NAMES[NP:NP + NT], "REG": NAMES[NP + NT:]}
+    f = OUT / "I7_2_random.csv"; rows = pd.read_csv(f).to_dict("records") if f.exists() else []
+    J0 = J(df, BASE, "dv_Bprime")
+    for s in range(len(rows), n):
+        rng = np.random.default_rng(92_000 + s)
+        pick = [pools[fm][i] for fm in set(forms) for i in rng.choice(len(pools[fm]), forms.count(fm), replace=False)]
+        d = add_terms(df, pick)
+        Jr = J(d, BASE + [col(t) for t in pick], f"di_rand_{s}")
+        rows.append({"seed": s, "gain_V48": float((Jr - J0).loc["2018-01":"2021-12"].mean())})
+        pd.DataFrame(rows).to_csv(f, index=False)
+        for p in (EVAL / "preds").glob(f"di_rand_{s}_*.csv.gz"):
+            p.unlink()
+    g = np.array([r["gain_V48"] for r in rows])
+    rep = {"actual": actual, "n": len(rows), "p_empirical": (1 + (g >= actual).sum()) / (1 + len(g)),
+           "pct95": float(np.quantile(g, 0.95)), "mean": float(g.mean())}
+    (OUT / "I7_2_random.json").write_text(json.dumps(rep, indent=1)); print(rep)
+
+
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("step", choices=["screen", "shuffle", "modelcheck"])
+    ap = argparse.ArgumentParser(); ap.add_argument("step", choices=["screen", "shuffle", "modelcheck", "wf", "random"])
     a = ap.parse_args(); OUT.mkdir(parents=True, exist_ok=True)
     df = load_panel(PANEL)
-    {"screen": screen, "shuffle": shuffle, "modelcheck": modelcheck}[a.step](df)
+    {"screen": screen, "shuffle": shuffle, "modelcheck": modelcheck, "wf": wf, "random": random_baseline}[a.step](df)
