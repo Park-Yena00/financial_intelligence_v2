@@ -29,6 +29,9 @@
 """
 from __future__ import annotations
 
+import datetime as dt
+import os
+
 import hashlib
 import json
 import warnings
@@ -44,6 +47,12 @@ EVENT_THRESHOLD = 0.03          # 기준가/직전종가 괴리가 이보다 크
 # ---------------------------------------------------------------------------
 # 1. 원본 읽기
 # ---------------------------------------------------------------------------
+def data_end() -> pd.Timestamp:
+    """원자료 읽기 중단 시점(이 날짜 이상 행은 읽지 않음). 기본 2022-01-01 = Test 이전.
+    Test 실행(S10)에서만 TEAM08_DATA_END=2026-01-01 로 연다."""
+    return pd.Timestamp(os.environ.get("TEAM08_DATA_END", "2022-01-01"))
+
+
 def read_dataguide_sheet(path: str | Path, sheet: str | None = None, numeric: bool = True) -> tuple[dict, pd.DataFrame]:
     """DataGuide 엑셀 1개 -> (메타, wide DataFrame[index=날짜, columns='A'+6자리]).
 
@@ -66,12 +75,15 @@ def read_dataguide_sheet(path: str | Path, sheet: str | None = None, numeric: bo
         else:
             ws = wb[sheet]
         meta, body = {}, []
+        stop = data_end()
         for r in ws.iter_rows(values_only=True):
             if not body and isinstance(r[0], str):
                 meta[r[0]] = r[1:]
                 continue
             if r[0] is None:
                 continue
+            if isinstance(r[0], (dt.datetime, dt.date)) and pd.Timestamp(r[0]) >= stop:
+                break                          # 자료 끝(TEAM08_DATA_END) 이후 행은 읽지 않음
             body.append(r)
     finally:
         wb.close()
@@ -285,6 +297,9 @@ def fiscal_year_end_months(equity: pd.DataFrame) -> dict:
     return out
 
 
+FY_CUT = pd.Timestamp("2022-01-01")
+
+
 def fiscal_year_end_from_lag(values: pd.DataFrame, avail: pd.DataFrame, min_margin_days: float = 10.0) -> dict:
     """분기 자료의 '회계기간 말 -> 발표일' 간격으로 결산월을 추정한다.
 
@@ -292,6 +307,9 @@ def fiscal_year_end_from_lag(values: pd.DataFrame, avail: pd.DataFrame, min_marg
     간격 중앙값을 구해 가장 긴 달을 결산월로 본다. 1위와 2위 차이가 min_margin_days 미만이면 추정하지 않는다
     (호출 측에서 12월로 간주). 결산월을 바꾼 기업(예: 2013년 3월 -> 12월)은 기간 전체의 대표값 하나만 나온다.
     """
+    # 결산월 추정은 학습 구간 자료(2021-12 이하)로만 고정한다(S4, 2026-12-06). Test 기간 발표 간격이 과거 값에
+    # 영향을 주지 않게 하기 위함. 2022 이후 신규 종목은 추정값이 없어 호출 측 기본(12월)을 쓴다.
+    values, avail = values[values.index < FY_CUT], avail[avail.index < FY_CUT]
     rec, _ = _quarter_frame(values, avail, "_fy", 1.0, annual=False)
     back = dict(zip(strip_code(list(values.columns)), values.columns))     # asset_id -> 원래 열 이름
     rec["asset_id"] = rec["asset_id"].map(back)

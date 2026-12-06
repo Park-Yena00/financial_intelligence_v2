@@ -1,0 +1,280 @@
+"""S4: 최종 Test 실행 코드 (2026-12-06, 규칙: docs/PIPELINE.md 'S4 사전 등록'). 설정 변경 금지.
+
+  python -m src.test_runner rehearsal          # 2021 가짜 Test: walk-forward 2021 예측과 완전 일치해야 통과
+  python -m src.test_runner synthetic          # 가드·대체 사다리·M0 합성 점검 (2021 자료)
+  python -m src.test_runner leak               # 미래 원자료 교란 / 자료 끝 절단 점검
+  (S10에서만) TEAM08_DATA_END=2026-01-01 python -m src.test_runner test --confirm-test-access
+
+고정: 입력 F35, Ridge(alpha 100) + GBRT(기본값) 월별 순위 등가중 평균, 결측 M0(중립값), 학습 시작 2015-07,
+평가 연도 Y마다 (Y−1)-12까지 학습. walk-forward와 같은 함수(split_fold, _fit_predict)를 그대로 쓴다.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src.config import DEFAULT_CONFIG
+from src.final_sets import F35, FACTORS24, TERMS11, TUNED
+from src.folds import Fold
+from src.ingest.dataguide_build import data_end
+from src.model import MLP_SEEDS
+from src.s2_inter import col
+
+MODELS = ("ridge", "gbrt")
+TRAIN_START = "2015-07"
+R = "f_rank_"
+GUARD = 0.90                    # 한 달 묶음 결측률 ≥ 90% → 그 묶음 뺀 모델
+WARN_PP = 0.10                  # 입력별 결측률 > 학습 구간 최대 + 10%p → 경고 기록
+
+BUNDLES = {
+    "일별거래": ["REV", "MOM6", "MOM12_2", "MOM12_6", "TURNOVER", "MAX4_S", "IVOL", "vol_3m",
+              "intraday_ret_1m", "overnight_ret_1m"],
+    "수급": ["for_inst_flow_1m", "indiv_flow_1m"],
+    "재무": ["BM", "EP", "ROE", "accruals", "cfp", "IND_cfp"],
+    "배당": ["DY_Z3Y"],
+    "업종": ["IND_cfp", "IND_BETA_DG"],
+    "베타": ["BETA_DG", "IND_BETA_DG"],
+    "거시": ["FX_EXP", "OIL_EXP"],
+    "규모": ["SIZE"],
+}
+assert set().union(*BUNDLES.values()) == set(FACTORS24)
+
+
+def term_parts(t: str) -> set:
+    return set(t.split(":")[1].split("|"))
+
+
+def cols_without(drop_factors: set) -> list:
+    """묶음 팩터와 그 팩터를 쓰는 항을 뺀 F35 부분집합 (gpa는 항 TURNOVER|gpa의 조건 변수)."""
+    keep = [R + f for f in FACTORS24 if f not in drop_factors]
+    keep += [col(t) for t in TERMS11 if not (term_parts(t) & drop_factors)]
+    return keep
+
+
+def load(path) -> pd.DataFrame:
+    df = pd.read_csv(path, dtype={"asset_id": str, "date": str})
+    last = (data_end() - pd.Timedelta(days=1)).strftime("%Y-%m")
+    if df["date"].max() > last:
+        raise AssertionError("자료 끝 이후 행")
+    return df.rename(columns={"ret_t": "target"}).assign(period="train")
+
+
+def fold(y: int) -> Fold:
+    return Fold(f"wf{y}", TRAIN_START, f"{y - 1}-12", f"{y}-01", f"{y}-12")
+
+
+def fit_predict(df, y, cols, models=MODELS):
+    from src.interaction import _fit_predict
+    from src.pipeline import split_fold
+    s = df.loc[df["date"] >= TRAIN_START, ["date", "asset_id", "target", "period"] + list(cols)]
+    d = split_fold(s, fold(y), cols, target="rank", config=DEFAULT_CONFIG)
+    return {m: d["meta_valid"].assign(target=d["y_valid"].values,
+                                      prediction=_fit_predict(m, d, TUNED.get(m, {}), MLP_SEEDS),
+                                      fit_end=f"{y - 1}-12") for m in models}
+
+
+def ensemble(P: dict) -> pd.DataFrame:
+    """월별 순위 등가중 평균 (xswap.combo_ics와 같은 순위 방식)."""
+    from src.xswap import _rank
+    parts = [p.assign(r=_rank(p)).set_index(["date", "asset_id"]) for p in P.values()]
+    j = pd.concat([p["r"] for p in parts], axis=1, join="inner")
+    return pd.DataFrame({"target": parts[0]["target"].reindex(j.index), "prediction": j.mean(axis=1)}).reset_index()
+
+
+def universe(df) -> pd.Series:
+    """예측 대상 = 그 달에 팩터 하나라도 값이 있는 종목(상장 종목). 정답(미래 수익률)은 쓰지 않는다."""
+    return df[[R + f for f in FACTORS24]].notna().any(axis=1)
+
+
+def bundle_missing(df, months) -> pd.DataFrame:
+    rows = []
+    df = df[universe(df)]
+    for t in months:
+        x = df[df["date"] == t]
+        if x.empty:
+            rows.append({"date": t, **{b: 1.0 for b in BUNDLES}}); continue
+        rows.append({"date": t, **{b: float(x[[R + f for f in fs]].isna().all(axis=1).mean()) for b, fs in BUNDLES.items()}})
+    return pd.DataFrame(rows).set_index("date")
+
+
+def missing_log(df, y):
+    """입력별 월 결측률 (평가 연도) vs 학습 구간 최대."""
+    fac = [R + f for f in FACTORS24]
+    u = df[universe(df)]
+    tr = u[(u["date"] >= TRAIN_START) & (u["date"] <= f"{y - 1}-12")]
+    ev = u[u["date"].str[:4] == str(y)]
+    trmax = tr.groupby("date")[fac].apply(lambda g: g.isna().mean()).max()
+    evm = ev.groupby("date")[fac].apply(lambda g: g.isna().mean())
+    warn = [(t, c, float(evm.loc[t, c]), float(trmax[c])) for t in evm.index for c in fac
+            if evm.loc[t, c] > trmax[c] + WARN_PP]
+    return evm, trmax, warn
+
+
+def run_year(df, y) -> tuple[pd.DataFrame, dict]:
+    """평가 연도 y: 기본 모델 예측 + 가드 발동 달은 묶음 뺀 모델 예측으로 교체."""
+    months = sorted(df.loc[df["date"].str[:4] == str(y), "date"].unique())
+    P = fit_predict(df, y, F35)
+    base = ensemble(P)
+    bm = bundle_missing(df, months)
+    fired = {t: sorted(b for b in BUNDLES if bm.loc[t, b] >= GUARD) for t in months}
+    fired = {t: b for t, b in fired.items() if b}
+    out = base.copy(); out["model_cols"] = "F35"
+    for key in sorted({tuple(b) for b in fired.values()}):
+        drop = set().union(*(BUNDLES[b] for b in key))
+        cols = cols_without(drop)
+        E = ensemble(fit_predict(df, y, cols))
+        ms = [t for t, b in fired.items() if tuple(b) == key]
+        sel = out["date"].isin(ms)
+        rep = E.set_index(["date", "asset_id"])["prediction"]
+        out.loc[sel, "prediction"] = out.loc[sel].set_index(["date", "asset_id"]).index.map(rep).to_numpy()
+        out.loc[sel, "model_cols"] = "F35 − " + "·".join(key) + f" ({len(cols)}개)"
+    evm, trmax, warn = missing_log(df, y)
+    return out, {"P": P, "fired": fired, "bundle_missing": bm, "missing_eval": evm, "missing_train_max": trmax,
+                 "warn": warn}
+
+
+def ic_table(e: pd.DataFrame) -> pd.Series:
+    from src.xswap import ic
+    return ic(e)
+
+
+# ----------------------------------------------------------------- 리허설
+OUTR = Path("/home/claude/work/s4/rehearsal")
+
+
+def rehearsal():
+    """2021 가짜 Test: 이 실행 코드 ↔ walk-forward(final_sets.preds 경로) 예측이 완전히 같아야 통과."""
+    from src.final_sets import preds
+    from src.s4_build import W
+    OUTR.mkdir(parents=True, exist_ok=True)
+    assert data_end() == pd.Timestamp("2022-01-01")
+    df = load(W() / "panel_F35.csv.gz")
+    out, info = run_year(df, 2021)
+    out.to_csv(OUTR / "runner_2021.csv.gz", index=False)
+    # (a) 같은 패널에서 walk-forward 경로
+    import src.final_sets as fs
+    fs.OUT = OUTR                                  # 캐시 분리
+    wf = preds(df.drop(columns="period").rename(columns={"target": "target"}).assign(period="train"),
+               F35, MODELS, TUNED, "wf_newpanel")
+    rep = {}
+    for m in MODELS:
+        a = info["P"][m].merge(wf[m][wf[m]["date"].str[:4] == "2021"], on=["date", "asset_id"], suffixes=("_r", "_w"))
+        rep[f"{m}_rows"] = [len(info["P"][m]), int((wf[m]["date"].str[:4] == "2021").sum()), len(a)]
+        rep[f"{m}_max_abs"] = float((a["prediction_r"] - a["prediction_w"]).abs().max())
+    E_wf = ensemble({m: wf[m][wf[m]["date"].str[:4] == "2021"] for m in MODELS})
+    a = out.merge(E_wf, on=["date", "asset_id"], suffixes=("_r", "_w"))
+    rep["ens_max_abs"] = float((a["prediction_r"] - a["prediction_w"]).abs().max())
+    rep["guard_fired"] = {k: v for k, v in info["fired"].items()}
+    # (b) 12/06 기록된 walk-forward 예측(이전 패널)과 비교 (보고)
+    old = {m: pd.read_csv(f"/home/claude/work/final/pred_F35_{m}.csv.gz", dtype={"asset_id": str, "date": str}) for m in MODELS}
+    old = {m: p[p["date"].str[:4] == "2021"] for m, p in old.items()}
+    for m in MODELS:
+        a = info["P"][m].merge(old[m], on=["date", "asset_id"], suffixes=("_r", "_o"))
+        rep[f"{m}_vs_1206_max_abs"] = float((a["prediction_r"] - a["prediction_o"]).abs().max())
+        rep[f"{m}_vs_1206_rankcorr_min"] = float(a.groupby("date").apply(
+            lambda g: g["prediction_r"].corr(g["prediction_o"], method="spearman")).min())
+    ic_r = ic_table(out); ic_o = ic_table(ensemble(old))
+    rep["IC2021_runner"] = float(ic_r.mean()); rep["IC2021_1206"] = float(ic_o.mean())
+    rep["pass"] = all(rep[f"{m}_max_abs"] <= 1e-9 for m in MODELS) and rep["ens_max_abs"] <= 1e-9
+    # 경계 연속성(2020-12 / 2021-01) + 결측률
+    bd = df[df["date"].isin(["2020-11", "2020-12", "2021-01", "2021-02"])]
+    fac = [R + f for f in FACTORS24]
+    rep["boundary_missing"] = bd.groupby("date")[fac].apply(lambda g: g.isna().mean()).round(4).to_dict(orient="index")
+    rep["missing_warn"] = info["warn"]
+    info["missing_eval"].round(4).to_csv(OUTR / "missing_2021.csv")
+    (OUTR / "rehearsal.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    print(json.dumps({k: v for k, v in rep.items() if k != "boundary_missing"}, ensure_ascii=False, indent=1, default=str))
+
+
+def _reterm(df):
+    from src.s2_inter import add_terms
+    return add_terms(df.drop(columns=[col(t) for t in TERMS11]), TERMS11)
+
+
+def synthetic():
+    """합성 점검(2021 자료): ① 묶음 통째 결측 → 가드 발동·대체 모델, ② 신규상장 20%(이력 입력 결측) → 예측 생성(M0),
+    ③ 업종 라벨 없음 → 업종 내 팩터 결측이어도 예측 생성. 원자료 아님, 패널에서 인위 조작."""
+    from src.s4_build import W
+    rng = np.random.default_rng(0)
+    df0 = load(W() / "panel_F35.csv.gz")
+    base, _ = run_year(df0, 2021)
+    rep = {}
+    # ① 2021-03: 수급 묶음 전부 결측 / 2021-06: 일별거래+거시 결측
+    df = df0.copy()
+    for t, bs in (("2021-03", ["수급"]), ("2021-06", ["일별거래", "거시"])):
+        for b in bs:
+            df.loc[df["date"] == t, [R + f for f in BUNDLES[b]]] = np.nan
+    df = _reterm(df)
+    out, info = run_year(df, 2021)
+    rep["1_fired"] = info["fired"]
+    rep["1_model_cols"] = out.groupby("date")["model_cols"].first().to_dict()
+    other = ~out["date"].isin(["2021-03", "2021-06"])
+    a = out[other].merge(base, on=["date", "asset_id"], suffixes=("", "_b"))
+    rep["1_other_months_max_abs_vs_base"] = float((a["prediction"] - a["prediction_b"]).abs().max())
+    E = ensemble(fit_predict(df, 2021, cols_without(set(BUNDLES["수급"]))))
+    a = out[out["date"] == "2021-03"].merge(E, on=["date", "asset_id"], suffixes=("", "_e"))
+    rep["1_fallback_equals_direct"] = float((a["prediction"] - a["prediction_e"]).abs().max())
+    rep["1_n_cols"] = {"수급 제외": len(cols_without(set(BUNDLES["수급"]))),
+                       "일별거래·거시 제외": len(cols_without(set(BUNDLES["일별거래"]) | set(BUNDLES["거시"])))}
+    rep["1_pred_nan"] = int(out["prediction"].isna().sum())
+    # ② 신규상장 20%: 이력이 필요한 입력 결측
+    hist = ["REV", "MOM6", "MOM12_2", "MOM12_6", "TURNOVER", "MAX4_S", "IVOL", "vol_3m", "BETA_DG", "IND_BETA_DG",
+            "FX_EXP", "OIL_EXP", "DY_Z3Y", "accruals", "cfp", "IND_cfp", "for_inst_flow_1m", "indiv_flow_1m"]
+    ids = df0.loc[df0["date"].str[:4] == "2021", "asset_id"].unique()
+    new = rng.choice(ids, int(0.2 * len(ids)), replace=False)
+    df = df0.copy(); sel = (df["date"].str[:4] == "2021") & df["asset_id"].isin(new)
+    df.loc[sel, [R + f for f in hist]] = np.nan
+    df = _reterm(df)
+    out2, info2 = run_year(df, 2021)
+    from src.xswap import ic
+    rep["2_fired"] = info2["fired"]; rep["2_pred_nan"] = int(out2["prediction"].isna().sum())
+    rep["2_IC2021"] = [float(ic(base).mean()), float(ic(out2).mean())]
+    # ③ 업종 라벨 없음 30%
+    df = df0.copy(); sel = (df["date"].str[:4] == "2021") & df["asset_id"].isin(rng.choice(ids, int(0.3 * len(ids)), replace=False))
+    df.loc[sel, [R + "IND_cfp", R + "IND_BETA_DG"]] = np.nan
+    out3, info3 = run_year(df, 2021)
+    rep["3_fired"] = info3["fired"]; rep["3_pred_nan"] = int(out3["prediction"].isna().sum())
+    rep["3_IC2021"] = float(ic(out3).mean())
+    # ③' 업종 라벨 전부 없음 → 업종 묶음 가드 발동
+    df = df0.copy(); df.loc[df["date"] == "2021-09", [R + "IND_cfp", R + "IND_BETA_DG"]] = np.nan
+    out4, info4 = run_year(df, 2021)
+    rep["3b_fired"] = info4["fired"]
+    rep["pass"] = (rep["1_fired"] == {"2021-03": ["수급"], "2021-06": ["거시", "일별거래"]} and rep["1_other_months_max_abs_vs_base"] <= 1e-9
+                   and rep["1_fallback_equals_direct"] <= 1e-9 and rep["1_pred_nan"] == 0 and rep["2_pred_nan"] == 0
+                   and rep["3_pred_nan"] == 0 and not rep["2_fired"] and not rep["3_fired"] and rep["3b_fired"] == {"2021-09": ["업종"]})
+    OUTR.mkdir(parents=True, exist_ok=True)
+    (OUTR / "synthetic.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    print(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+
+
+def test():
+    """S10 전용: 최종 Test 한 번. 결과를 보고 설정을 바꾸지 않는다."""
+    from src.evaluation import newey_west_tstat
+    from src.s4_build import W
+    from src.xswap import ic
+    if "--confirm-test-access" not in sys.argv or data_end() != pd.Timestamp("2026-01-01"):
+        raise SystemExit("S10에서만: TEAM08_DATA_END=2026-01-01 python -m src.test_runner test --confirm-test-access")
+    out_dir = Path("/home/claude/work/s10"); out_dir.mkdir(parents=True, exist_ok=True)
+    df = load(W() / "panel_F35.csv.gz")
+    allp, log = [], {}
+    for y in (2022, 2023, 2024, 2025):
+        o, info = run_year(df, y)
+        allp.append(o.assign(fit_end=f"{y - 1}-12"))
+        for m, p in info["P"].items():
+            p.to_csv(out_dir / f"pred_{m}_{y}.csv.gz", index=False)
+        info["missing_eval"].round(4).to_csv(out_dir / f"missing_{y}.csv")
+        log[y] = {"fired": info["fired"], "warn": info["warn"]}
+    E = pd.concat(allp); E.to_csv(out_dir / "pred_final_ridge+gbrt.csv.gz", index=False)
+    I = ic(E); I.to_csv(out_dir / "monthly_ic.csv")
+    rep = {"T48": float(I.mean()), "t_NW3": float(newey_west_tstat(I.to_numpy(), lags=3)) if True else None,
+           "by_year": I.groupby(I.index.str[:4]).mean().to_dict(), "guard": log}
+    (out_dir / "test_result.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    print(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    {"rehearsal": rehearsal, "synthetic": synthetic, "test": test}[sys.argv[1]]()

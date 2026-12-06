@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-CUTOFF = "2022-01-01"
+CUTOFF = __import__("os").environ.get("TEAM08_DATA_END", "2022-01-01")   # Test 실행(S10)에서만 2026-01-01
 
 
 def read_sheet_until(path, sheet: str | None = None, cutoff: str = CUTOFF) -> tuple[dict, pd.DataFrame]:

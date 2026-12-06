@@ -14,7 +14,7 @@ from src.factors.fundamental import _to_panel, prepare_fundamentals, stock_item
 from src.ingest.dataguide_build import _quarter_frame, fiscal_year_end_from_lag
 from src.schema import ASSET, DATE
 
-CUT = pd.Timestamp("2022-01-01")
+CUT = pd.Timestamp(__import__("os").environ.get("TEAM08_DATA_END", "2022-01-01"))   # 자료 끝 (S10에서만 2026-01-01)
 DIV_COLS = ["DY", "DY_Z3Y", "DPS_G", "DIV_EQ", "DIV_STREAK", "DIV_PAYER", "PAYOUT", "PAYOUT_D3Y", "SUST_DIV"]
 DIV_SIGN = {"DY": 1, "DY_Z3Y": 1, "DPS_G": 1, "DIV_EQ": -1, "DIV_STREAK": 1, "DIV_PAYER": 1, "PAYOUT": 1,
             "PAYOUT_D3Y": 1, "SUST_DIV": 1}

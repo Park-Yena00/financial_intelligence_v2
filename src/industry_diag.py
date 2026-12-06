@@ -21,7 +21,7 @@ from src.stage2_panel import load_panel
 
 SRC = Path("/mnt/user-data/uploads/공유용7/sector.xlsx")
 OUT = Path("/home/claude/work/ind")
-CUT = dt.datetime(2022, 1, 1)
+CUT = dt.datetime.fromisoformat(__import__("os").environ.get("TEAM08_DATA_END", "2022-01-01"))   # 자료 끝 (S10에서만 2026-01-01)
 BASE16 = ["REV", "MOM3", "MOM6", "MOM12_2", "MOM12_6", "SIZE", "BM", "EP", "ROE", "TURNOVER", "MAX4_S", "BETA_DG", "IVOL",
           "IR_EXP", "FX_EXP", "OIL_EXP"]
 NEW8 = ["for_inst_flow_1m", "indiv_flow_1m", "intraday_ret_1m", "overnight_ret_1m", "vol_3m", "gpa", "accruals", "cfp"]
