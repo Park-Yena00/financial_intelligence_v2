@@ -16,7 +16,7 @@ from src.factors.fundamental import _to_panel, prepare_fundamentals, stock_item,
 from src.ingest.dataguide_build import _quarter_frame, fiscal_year_end_from_lag
 from src.schema import ASSET, RAW_MCAP
 
-CUT = pd.Timestamp("2022-01-01")
+CUT = pd.Timestamp(__import__("os").environ.get("TEAM08_DATA_END", "2022-01-01"))   # 자료 끝 (S10에서만 2026-01-01)
 
 
 def fund_records(gp: pd.DataFrame, oi: pd.DataFrame, cf: pd.DataFrame, tassets: pd.DataFrame,

@@ -66,6 +66,8 @@ def build(rate, wti, fx, level: str = "end") -> pd.DataFrame:
     for name, d in parts.items():
         if d["date"].duplicated().any():
             raise ValueError(f"{name}: 월 중복")
+        from src.ingest.dataguide_build import data_end
+        d = d[pd.to_datetime(d["date"].astype(str).str[:7] + "-01") < data_end()]   # 자료 끝 이후 행 버림
         s = d.set_index("date")[level].rename(name)
         out = s.to_frame() if out is None else out.join(s, how="outer")
     out = out.sort_index()

@@ -31,6 +31,15 @@ VARIABLES = {
 # 파일 접두사. test는 include_test=True일 때만 열어 본다.
 LEARN_FILES = ("warmup_2000", "train_2001_2021")
 TEST_FILES = ("test_2022_2025",)
+# 2026 상반기 추가 평가(교수님 실행, 2026-12-07 결정): 추가 파일 접두사를 환경변수로 받는다(예: "extra_2026").
+# include_test=True일 때만 읽는다. 수익률 파일이 없으면 target은 결측(예측만 하는 경우).
+EXTRA_ENV = "TEAM08_EXTRA_PREFIXES"
+
+
+def _extra_prefixes() -> tuple:
+    import os
+    v = os.environ.get(EXTRA_ENV, "").strip()
+    return tuple(x.strip() for x in v.split(",") if x.strip())
 TRAIN_START, TEST_START = "2001-01", "2022-01"
  
  
@@ -83,11 +92,18 @@ def load_data(path: str = DEFAULT_DATA_DIR, include_test: bool = False) -> pd.Da
         )
     if not data_dir.is_dir():
         raise FileNotFoundError(f"데이터 폴더가 없습니다: {data_dir}")
-    prefixes = LEARN_FILES + (TEST_FILES if include_test else ())
- 
+    prefixes = LEARN_FILES + ((TEST_FILES + _extra_prefixes()) if include_test else ())
+    extra = set(_extra_prefixes())
+
+    def _read(p, variable):
+        if p in extra and variable == "adjusted_monthly_return" and not (data_dir / f"{p}__{variable}.csv").exists():
+            base = _read_wide(data_dir, p, "raw_month_end_price")         # 수익률 없음 → target 결측
+            return base * float("nan")
+        return _read_wide(data_dir, p, variable)
+
     columns = []
     for variable, name in VARIABLES.items():
-        wide = pd.concat([_read_wide(data_dir, p, variable) for p in prefixes]).copy()
+        wide = pd.concat([_read(p, variable) for p in prefixes]).copy()
         if wide.index.duplicated().any() or not wide.index.is_monotonic_increasing:
             raise ValueError(f"{variable}: 월이 중복되었거나 정렬되어 있지 않습니다.")
         long = (
