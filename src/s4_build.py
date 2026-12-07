@@ -24,9 +24,36 @@ from src.config import DEFAULT_CONFIG
 from src.ingest.dataguide_build import data_end
 from src.preprocess import rank_by_month, winsorize_by_month
 
+# 경로 (기본값 = 팀 작업 환경). 교수님 실행(2026 추가 평가)에서는 환경변수로 바꾼다:
+#   TEAM08_RAW_DIR  : DataGuide 엑셀·거시 CSV가 들어 있는 최상위 폴더(하위 폴더까지 파일 이름으로 찾음)
+#   TEAM08_PROF_DIR : 교수님 월별 CSV 폴더 / TEAM08_WORK_DIR : 중간 파일·결과 폴더
 U = Path("/mnt/user-data/uploads")
-ROOT = Path("/home/claude/work/s4")
-RAW = Path("/home/claude/fresh/data/raw")           # 교수님 자료(train·warmup). S10에서만 test 파일 추가
+ROOT = Path(os.environ.get("TEAM08_WORK_DIR", "/home/claude/work")) / "s4"
+RAW = Path(os.environ.get("TEAM08_PROF_DIR", "/home/claude/fresh/data/raw"))   # 교수님 자료. S10에서만 test 파일 추가
+RAW_DIR = os.environ.get("TEAM08_RAW_DIR")
+
+
+def _find(default: Path, name: str | None = None) -> Path:
+    """TEAM08_RAW_DIR가 있으면 그 아래에서 파일 이름으로 찾고(하나만 있어야 함), 없으면 기본 경로."""
+    if not RAW_DIR:
+        return default
+    name = name or default.name
+    hits = sorted(p for p in Path(RAW_DIR).rglob(name) if p.is_file() and "_cut_2021" not in p.parts)
+    if len(hits) != 1:
+        raise FileNotFoundError(f"{RAW_DIR} 아래에서 {name} 를 하나만 찾아야 합니다: {hits}")
+    return hits[0]
+
+
+def _find_macro(kind: str) -> Path:
+    """거시 CSV: 기본은 기존 폴더 규칙, TEAM08_RAW_DIR가 있으면 이름(rate/wti/fx 또는 금리/유가/환율)으로 찾음."""
+    keys = {"rate": ("rate", "금리"), "wti": ("wti", "유가"), "fx": ("fx", "환율")}[kind]
+    if not RAW_DIR:
+        mdir = U / "월별거시변수csv" / ("_cut_2021" if not include_test() else "_staging")
+        return next(p for p in mdir.glob("*.csv") if kind in p.name)
+    hits = sorted(p for p in Path(RAW_DIR).rglob("*.csv") if any(k in p.name for k in keys) and "_cut_2021" not in p.parts)
+    if len(hits) != 1:
+        raise FileNotFoundError(f"거시 CSV({kind})를 하나만 찾아야 합니다: {hits}")
+    return hits[0]
 R = "f_rank_"
 
 
@@ -60,24 +87,27 @@ def ingest():
     from src.rebuild_inputs import best_sheet
     w = W(); std = w / "data" / "external" / "standard"; w.mkdir(parents=True, exist_ok=True)
     if not (std / "fundamentals.csv").exists():
-        dg_build([U / "공유용1", U / "공유용2"], out_root=w / "data", cache_dir=w / "cache", verbose=False)
+        dg_files = ["ClosingPrice", "UpperLimit", "LowerLimit", "CumulativeVolume", "SharesOutstanding", "MarketCap",
+                    "CAPMBeta", "NI", "EquityAll", "AvailableAtN", "AvailableAtE"]
+        d1 = {"NI": "공유용2", "EquityAll": "공유용2", "AvailableAtN": "공유용2", "AvailableAtE": "공유용2"}
+        dirs = list(dict.fromkeys(_find(U / d1.get(f, "공유용1") / f"{f}.xlsx").parent for f in dg_files))
+        dg_build(dirs, out_root=w / "data", cache_dir=w / "cache", verbose=False)
     if not (std / "ivol_monthly.csv").exists():
-        ivol_build.build(U / "ivol", volume_dir=U / "공유용1", out=std)
+        ivol_build.build(_find(U / "ivol" / "DailyReturn.xlsx").parent,
+                         volume_dir=_find(U / "공유용1" / "CumulativeVolume.xlsx").parent, out=std)
     if not (std / "macro_monthly.csv").exists():
         # S4: 2021-12까지 자른 복사본 / S10: 원본과 같은 전체 기간 복사본(_staging, 파일명 rate·wti·fx). 원본 한글 파일명은 전송 불가
-        mdir = U / "월별거시변수csv" / ("_cut_2021" if not include_test() else "_staging")
-        pick = lambda k: next(p for p in mdir.glob("*.csv") if k in p.name)
-        df = macro_csv.build(pick("rate"), pick("wti"), pick("fx"))
+        df = macro_csv.build(_find_macro("rate"), _find_macro("wti"), _find_macro("fx"))
         df.to_csv(std / "macro_monthly.csv", index=False)
     nf = w / "newf"; nf.mkdir(exist_ok=True)
-    files = {"netbuying": U / "공유용5" / "Netbuying.xlsx", "open": U / "공유용5" / "OpenPrice.xlsx",
-             "highlow": U / "공유용6" / "highlow.xlsx", "ret": U / "ivol" / "DailyReturn.xlsx"}
-    extra = {"gp": (U / "공유용5" / "GPOICF.xlsx", "GP"), "oi": (U / "공유용5" / "GPOICF.xlsx", "OI"),
-             "cf": (U / "공유용5" / "GPOICF.xlsx", "CF"), "tassets": (U / "공유용6" / "plus.xlsx", "Tassets"),
-             "dps": (U / "공유용7" / "DividendP.xlsx", "DPS"), "div": (U / "공유용7" / "DividendP.xlsx", "Dividend")}
+    files = {"netbuying": _find(U / "공유용5" / "Netbuying.xlsx"), "open": _find(U / "공유용5" / "OpenPrice.xlsx"),
+             "highlow": _find(U / "공유용6" / "highlow.xlsx"), "ret": _find(U / "ivol" / "DailyReturn.xlsx")}
+    gpo, plus, divp = _find(U / "공유용5" / "GPOICF.xlsx"), _find(U / "공유용6" / "plus.xlsx"), _find(U / "공유용7" / "DividendP.xlsx")
+    extra = {"gp": (gpo, "GP"), "oi": (gpo, "OI"), "cf": (gpo, "CF"), "tassets": (plus, "Tassets"),
+             "dps": (divp, "DPS"), "div": (divp, "Dividend")}
     for k in ("equity_all", "avail_e", "ni"):
-        p = U / "공유용2" / {"equity_all": "EquityAll", "avail_e": "AvailableAtE", "ni": "NI"}[k]
-        extra[k] = (Path(str(p) + ".xlsx"), None)
+        nm = {"equity_all": "EquityAll", "avail_e": "AvailableAtE", "ni": "NI"}[k]
+        extra[k] = (_find(U / "공유용2" / f"{nm}.xlsx"), None)
     todo = {n: (files[a], s) for n, (a, s) in SOURCES.items()} | extra
     for n, (p, s) in todo.items():
         f = nf / f"{n}.pkl"
@@ -160,7 +190,7 @@ def labels():
     from src.industry_diag import SRC, label_panel, read_text_sheet
     f = W() / "labels_KRXDn.csv.gz"
     if not f.exists():
-        label_panel(read_text_sheet(SRC, "KRXDn")).to_csv(f, index=False)
+        label_panel(read_text_sheet(_find(SRC), "KRXDn")).to_csv(f, index=False)
     lab = pd.read_csv(f, dtype={"asset_id": str})
     last = (data_end() - pd.Timedelta(days=1)).strftime("%Y-%m")
     return lab[lab["date"] <= last]               # 마지막 달 말 업종은 그 다음 달 행용 → 쓰지 않음

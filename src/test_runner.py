@@ -355,7 +355,7 @@ def test():
     if "--confirm-test-access" not in sys.argv or data_end() != pd.Timestamp("2026-01-01"):
         raise SystemExit("S10에서만: TEAM08_DATA_END=2026-01-01 python -m src.test_runner test --confirm-test-access")
     df = load(W() / "panel_F35.csv.gz")
-    rep = evaluate(df, (2022, 2023, 2024, 2025), Path("/home/claude/work/s10"), div_years=(2022, 2023, 2024))
+    rep = evaluate(df, (2022, 2023, 2024, 2025), W().parents[1] / "s10", div_years=(2022, 2023, 2024))
     print(json.dumps(rep, ensure_ascii=False, indent=1, default=str)[:6000])
 
 
@@ -371,5 +371,106 @@ def dry_run():
     rep = evaluate(df2, (2022, 2023, 2024, 2025), Path("/home/claude/work/s10_dryrun"), div_years=(2018, 2019, 2020))
     print(json.dumps({k: v for k, v in rep.items() if k != "guard"}, ensure_ascii=False, indent=1, default=str)[:5000])
 
+# ----------------------------------------------------------------- 2026 상반기 추가 평가 (교수님 실행, 2026-12-07 결정)
+def _fit_rows(df, y, cols, eval_mask, models=MODELS, params=None):
+    """fit_predict와 같은 학습(2015-07 ~ (y−1)-12, 정답 있는 행)으로, 정답이 없는 행까지 예측한다."""
+    from src.interaction import _fit_predict
+    from src.pipeline import make_train_target
+    usable = df[(df["period"] == "train") & df["target"].notna()]
+    tr = usable[(usable["date"] >= TRAIN_START) & (usable["date"] <= f"{y - 1}-12")]
+    ev = df[eval_mask]
+    d = {"X_train": tr[list(cols)], "y_train": make_train_target(tr, "rank", DEFAULT_CONFIG), "X_valid": ev[list(cols)]}
+    return {m: ev[["date", "asset_id", "target"]].assign(
+        prediction=_fit_predict(m, d, (TUNED if params is None else params).get(m, {}), MLP_SEEDS),
+        fit_end=f"{y - 1}-12") for m in models}
+
+
+def predict_year(df, y, return_models=False):
+    """평가 연도 y의 모든 상장 종목(팩터 하나 이상 있음)을 예측. 정답이 없어도 됨. 가드·대체 모델은 run_year와 같음."""
+    months = sorted(df.loc[df["date"].str[:4] == str(y), "date"].unique())
+    em = (df["date"].str[:4] == str(y)) & universe(df)
+    P0 = _fit_rows(df, y, F35, em)
+    base = ensemble(P0)
+    bm = bundle_missing(df, months)
+    fired = {t: sorted(b for b in BUNDLES if bm.loc[t, b] >= GUARD) for t in months}
+    fired = {t: b for t, b in fired.items() if b}
+    out = base.copy(); out["model_cols"] = "F35"
+    for key in sorted({tuple(b) for b in fired.values()}):
+        cols = cols_without(set().union(*(BUNDLES[b] for b in key)))
+        E = ensemble(_fit_rows(df, y, cols, em)).set_index(["date", "asset_id"])["prediction"]
+        ms = [t for t, b in fired.items() if tuple(b) == key]
+        sel = out["date"].isin(ms)
+        out.loc[sel, "prediction"] = out.loc[sel].set_index(["date", "asset_id"]).index.map(E).to_numpy()
+        out.loc[sel, "model_cols"] = "F35 − " + "·".join(key) + f" ({len(cols)}개)"
+    evm, trmax, warn = missing_log(df, y)
+    info = {"fired": fired, "warn": warn, "missing_eval": evm, "months": months}
+    return (out, info, P0) if return_models else (out, info)
+
+
+def predict(year: int, out_dir: Path, df=None) -> dict:
+    """예측 파일 저장 → SHA256 기록 → (정답이 있으면) 그 뒤 IC 계산."""
+    import hashlib
+    from src.xswap import ic
+    from src.s4_build import W
+    df = load(W() / "panel_F35.csv.gz") if df is None else df
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out, info, P = predict_year(df, year, return_models=True)
+    f = out_dir / f"predictions_{year}.csv"
+    out[["date", "asset_id", "prediction", "model_cols"]].sort_values(["date", "prediction"], ascending=[True, False]) \
+        .to_csv(f, index=False)
+    sha = hashlib.sha256(f.read_bytes()).hexdigest()
+    info["missing_eval"].round(4).to_csv(out_dir / f"missing_{year}.csv")
+    rep = {"year": year, "months": info["months"], "n_predictions": int(len(out)), "predictions_sha256": sha,
+           "guard_fired": info["fired"], "missing_warn": info["warn"]}
+    for m, p in P.items():                                                # 모델별 원 예측 (교수님 재계산용)
+        p[["date", "asset_id", "prediction"]].to_csv(out_dir / f"raw_{m}_{year}.csv", index=False)
+    lab = out.dropna(subset=["target"])
+    if len(lab):
+        # Test와 같은 방법: 수익률이 있는 종목만으로 모델별 순위를 다시 매겨 1:1 평균(가드 발동 달은 대체 모델 예측 그대로)
+        if info["fired"]:
+            I = ic(lab)
+            rep["ic_method"] = "가드 발동 → 전체 상장 종목 기준 앙상블 점수로 계산"
+        else:
+            I = ic(ensemble({m: p.dropna(subset=["target"]) for m, p in P.items()}))
+            rep["ic_method"] = "수익률 있는 종목만으로 순위 재계산 (Test와 동일)"
+        I.to_csv(out_dir / f"monthly_ic_{year}.csv")
+        rep["ic"] = {"mean": float(I.mean()), "by_month": {k: float(v) for k, v in I.items()},
+                     "rows_with_target": int(len(lab))}
+    (out_dir / f"predict_{year}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    return rep
+
+
+def predict_cli():
+    """교수님 실행: TEAM08_DATA_END=2026-07-01 python -m src.test_runner predict --year 2026 --confirm-extra-access"""
+    from src.s4_build import W
+    y = int(sys.argv[sys.argv.index("--year") + 1]) if "--year" in sys.argv else 2026
+    if "--confirm-extra-access" not in sys.argv or data_end() <= pd.Timestamp(f"{y}-01-01"):
+        raise SystemExit("추가 평가 전용: TEAM08_DATA_END를 평가 기간 뒤로 두고 --confirm-extra-access 를 지정하세요.")
+    rep = predict(y, W().parents[1] / f"predict_{y}")
+    print(json.dumps({k: v for k, v in rep.items() if k != "missing_warn"}, ensure_ascii=False, indent=1, default=str)[:3000])
+
+
+def predict_check():
+    """보고 전용 점검(2021 이하 자료): ① predict 경로 = run_year 경로 (2021, 정답 있는 행) ② 정답 없는 가짜 2026 상반기 행 예측."""
+    from src.s4_build import W
+    assert data_end() == pd.Timestamp("2022-01-01")
+    df = load(W() / "panel_F35.csv.gz")
+    a, _ = run_year(df, 2021)
+    b, _ = predict_year(df, 2021)
+    m = a.merge(b, on=["date", "asset_id"], suffixes=("_r", "_p"))
+    from src.xswap import ic
+    r2 = predict(2021, Path("/home/claude/work/predict_check_2021"), df=df)
+    r1 = {"rows_run_year": len(a), "rows_predict": len(b), "predict_extra_rows_without_target": int(b["target"].isna().sum()),
+          "ic_run_year": float(ic(a).mean()), "ic_predict_path": r2["ic"]["mean"],
+          "ic_abs_diff": abs(float(ic(a).mean()) - r2["ic"]["mean"])}
+    fake = df[df["date"] >= "2018-01"].copy(); fake["date"] = (pd.PeriodIndex(fake["date"], freq="M") + 48).astype(str)
+    h1 = df[(df["date"] >= "2021-01") & (df["date"] <= "2021-06")].copy()
+    h1["date"] = (pd.PeriodIndex(h1["date"], freq="M") + 60).astype(str); h1["target"] = np.nan
+    df2 = pd.concat([df, fake, h1], ignore_index=True)
+    rep = predict(2026, Path("/home/claude/work/predict_check_2026"), df=df2)
+    out = {"same_as_run_year_2021": r1, "fake_2026": {k: rep[k] for k in ("months", "n_predictions", "guard_fired")},
+           "fake_2026_has_ic": "ic" in rep}
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+
 if __name__ == "__main__":
-    {"rehearsal": rehearsal, "synthetic": synthetic, "test": test, "dry_run": dry_run}[sys.argv[1]]()
+    {"rehearsal": rehearsal, "synthetic": synthetic, "test": test, "dry_run": dry_run, "predict": predict_cli, "predict_check": predict_check}[sys.argv[1]]()
