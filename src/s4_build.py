@@ -64,7 +64,8 @@ def ingest():
     if not (std / "ivol_monthly.csv").exists():
         ivol_build.build(U / "ivol", volume_dir=U / "공유용1", out=std)
     if not (std / "macro_monthly.csv").exists():
-        mdir = U / "월별거시변수csv" / ("_cut_2021" if not include_test() else "")
+        # S4: 2021-12까지 자른 복사본 / S10: 원본과 같은 전체 기간 복사본(_staging, 파일명 rate·wti·fx). 원본 한글 파일명은 전송 불가
+        mdir = U / "월별거시변수csv" / ("_cut_2021" if not include_test() else "_staging")
         pick = lambda k: next(p for p in mdir.glob("*.csv") if k in p.name)
         df = macro_csv.build(pick("rate"), pick("wti"), pick("fx"))
         df.to_csv(std / "macro_monthly.csv", index=False)

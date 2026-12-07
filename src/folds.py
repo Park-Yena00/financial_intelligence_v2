@@ -40,6 +40,21 @@ class Fold:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class TestFold(Fold):
+    """S10 Test 전용 (2026-12-07): 평가 구간이 2022 이후인 fold. test_runner에서만 생성하며,
+    실제 Test 자료는 test_runner.test()의 확인 옵션(--confirm-test-access, TEAM08_DATA_END=2026-01-01)으로만 읽힌다."""
+
+    def __post_init__(self):
+        for v in (self.train_start, self.train_end, self.valid_start, self.valid_end):
+            if len(v) != 7 or v[4] != "-":
+                raise ValueError(f"{self.name}: 월은 'YYYY-MM' 형식이어야 합니다: {v}")
+        if not (TRAIN_FIRST <= self.train_start <= self.train_end < self.valid_start <= self.valid_end):
+            raise ValueError(f"{self.name}: 기간 순서가 잘못되었습니다 {asdict(self)}")
+        if self.valid_start < TEST_START:
+            raise ValueError(f"{self.name}: TestFold는 test 구간({TEST_START}~) 평가 전용입니다.")
+
+
 _BASE = [("fold1", "2009-12", "2010-01", "2013-12"),
          ("fold2", "2013-12", "2014-01", "2017-12"),
          ("fold3", "2017-12", "2018-01", "2021-12")]

@@ -64,16 +64,18 @@ def load(path) -> pd.DataFrame:
 
 
 def fold(y: int) -> Fold:
-    return Fold(f"wf{y}", TRAIN_START, f"{y - 1}-12", f"{y}-01", f"{y}-12")
+    from src.folds import TestFold
+    cls = TestFold if y >= 2022 else Fold                    # 2022 이후 = Test 평가 연도 (학습은 항상 (y−1)-12까지)
+    return cls(f"wf{y}", TRAIN_START, f"{y - 1}-12", f"{y}-01", f"{y}-12")
 
 
-def fit_predict(df, y, cols, models=MODELS):
+def fit_predict(df, y, cols, models=MODELS, params=None):
     from src.interaction import _fit_predict
     from src.pipeline import split_fold
     s = df.loc[df["date"] >= TRAIN_START, ["date", "asset_id", "target", "period"] + list(cols)]
     d = split_fold(s, fold(y), cols, target="rank", config=DEFAULT_CONFIG)
     return {m: d["meta_valid"].assign(target=d["y_valid"].values,
-                                      prediction=_fit_predict(m, d, TUNED.get(m, {}), MLP_SEEDS),
+                                      prediction=_fit_predict(m, d, (TUNED if params is None else params).get(m, {}), MLP_SEEDS),
                                       fit_end=f"{y - 1}-12") for m in models}
 
 
@@ -251,30 +253,123 @@ def synthetic():
     print(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
 
 
-def test():
-    """S10 전용: 최종 Test 한 번. 결과를 보고 설정을 바꾸지 않는다."""
-    from src.evaluation import newey_west_tstat
-    from src.s4_build import W
-    from src.xswap import ic
-    if "--confirm-test-access" not in sys.argv or data_end() != pd.Timestamp("2026-01-01"):
-        raise SystemExit("S10에서만: TEAM08_DATA_END=2026-01-01 python -m src.test_runner test --confirm-test-access")
-    out_dir = Path("/home/claude/work/s10"); out_dir.mkdir(parents=True, exist_ok=True)
-    df = load(W() / "panel_F35.csv.gz")
-    allp, log = [], {}
-    for y in (2022, 2023, 2024, 2025):
-        o, info = run_year(df, y)
+# ----------------------------------------------------------------- S9 보고 항목 (사전 등록, 결과로 설정 변경 금지)
+A16 = [R + x for x in ("REV", "MOM3", "MOM6", "MOM12_2", "MOM12_6", "SIZE", "BM", "EP", "ROE", "TURNOVER", "MAX4_S",
+                       "BETA_DG", "IVOL", "IR_EXP", "FX_EXP", "OIL_EXP")]
+SECONDARY_ENS = ("ridge+gbrt+rf", "ridge+gbrt+rf+mlp", "gbrt+mlp", "ridge+rf")   # 보고 전용 다른 앙상블 (사전 고정)
+EXDIV_MONTHS = ("03", "04")                                                       # 배당락 이동 월 (보고 전용)
+
+
+def _period_stats(I: pd.Series, years) -> dict:
+    from src.xswap import nw
+    I = I.dropna(); y0 = str(years[0])
+    out = {}
+    for k, start in ((f"T{12 * len(years)}", y0), (f"T{12 * (len(years) - 1)}", str(years[1])), (f"T{12 * (len(years) - 2)}", str(years[2]))):
+        v = I[I.index >= start]; m, t, _ = nw(v.to_numpy()); out[k] = {"mean": float(m), "t": float(t), "months": int(len(v))}
+    out["by_year"] = {k: float(v) for k, v in I.groupby(I.index.str[:4]).mean().items()}
+    out["pos_month_share"] = float((I > 0).mean())
+    return out
+
+
+def _diff(a: pd.Series, b: pd.Series, years) -> dict:
+    from src.xswap import nw
+    d = (a - b).dropna(); m, t, _ = nw(d.to_numpy())
+    from scipy.stats import norm
+    yrs = d.groupby(d.index.str[:4]).mean()
+    return {"delta": float(m), "t": float(t), "p_two_sided": float(2 * (1 - norm.cdf(abs(t)))) if np.isfinite(t) else None,
+            "delta_last3y": float(d[d.index >= str(years[1])].mean()), "delta_last2y": float(d[d.index >= str(years[2])].mean()),
+            "years_pos": f"{int((yrs > 0).sum())}/{len(yrs)}"}
+
+
+def dividend_timing(fy_years) -> pd.DataFrame:
+    """보고 전용: 결산 배당(DPS>0) 레코드의 회계분기·공시일·첫 사용 예측월 (기업별 실제 공시일 규칙 점검)."""
+    from src.s4_build import _L
+    from src.factors.dividend import div_records
+    L = _L(["dps", "div", "ni", "equity_all", "avail_e"])
+    rec, _ = div_records(L["dps"], L["div"], L["ni"], L["equity_all"], L["avail_e"])
+    d = rec[(rec["item"] == "dps") & (rec["value"] > 0)].copy()
+    d["period_end"] = pd.to_datetime(d["period_end"]); d["available_at"] = pd.to_datetime(d["available_at"])
+    d = d[d["period_end"].dt.year.isin(fy_years)]
+    d["first_use_month"] = (d["available_at"].dt.to_period("M") + 1).astype(str)
+    return d[["asset_id", "fiscal_year", "fiscal_quarter", "period_end", "value", "available_at", "first_use_month"]]
+
+
+def evaluate(df, years, out_dir: Path, div_years=None) -> dict:
+    """주 결과 + S9 보고 항목. test()와 dry_run()이 같은 함수를 쓴다."""
+    from src.final_sets import B24, TUNED_B
+    from src.interaction import holm
+    from src.xswap import combo_ics, ic
+    out_dir.mkdir(parents=True, exist_ok=True)
+    allp, P_all, log = [], {}, {}
+    for y in years:
+        o, info = run_year(df, y)                                         # 주 결과 (가드 포함)
         allp.append(o.assign(fit_end=f"{y - 1}-12"))
         for m, p in info["P"].items():
             p.to_csv(out_dir / f"pred_{m}_{y}.csv.gz", index=False)
         info["missing_eval"].round(4).to_csv(out_dir / f"missing_{y}.csv")
         log[y] = {"fired": info["fired"], "warn": info["warn"]}
+        # 보고 전용 (가드 없이 같은 학습 기간)
+        P35 = {**info["P"], **fit_predict(df, y, F35, models=("rf", "mlp"))}
+        Pb = fit_predict(df, y, B24, models=("ridge", "gbrt"), params=TUNED_B)   # B24는 B″ 튜닝값
+        Pa = fit_predict(df, y, A16, models=("ridge", "gbrt"), params={})        # A16은 기본값
+        for tag, P in (("F35", P35), ("B24", Pb), ("A16", Pa)):
+            for m, p in P.items():
+                P_all.setdefault((tag, m), []).append(p)
     E = pd.concat(allp); E.to_csv(out_dir / "pred_final_ridge+gbrt.csv.gz", index=False)
-    I = ic(E); I.to_csv(out_dir / "monthly_ic.csv")
-    rep = {"T48": float(I.mean()), "t_NW3": float(newey_west_tstat(I.to_numpy(), lags=3)) if True else None,
-           "by_year": I.groupby(I.index.str[:4]).mean().to_dict(), "guard": log}
+    I_main = ic(E); I_main.to_csv(out_dir / "monthly_ic_main.csv")
+    cat = {k: pd.concat(v) for k, v in P_all.items()}
+    I35 = combo_ics({m: cat[("F35", m)] for m in ("ridge", "gbrt", "rf", "mlp")}, combos=["ridge+gbrt", *SECONDARY_ENS])
+    Ib = combo_ics({m: cat[("B24", m)] for m in ("ridge", "gbrt")}, combos=["ridge+gbrt"])
+    Ia = combo_ics({m: cat[("A16", m)] for m in ("ridge", "gbrt")}, combos=["ridge+gbrt"])
+    rep = {"main_F35_ridge+gbrt": _period_stats(I_main, years), "guard": log,
+           "note_main_vs_unguarded_max_abs_ic_diff": float((I_main - I35["ridge+gbrt"]).abs().max())}
+    comps = {"F35 − B24 (상호작용 효과)": (I_main, Ib["ridge+gbrt"]), "F35 − A16 (입력 확장 전체)": (I_main, Ia["ridge+gbrt"])}
+    comps.update({f"{e} − ridge+gbrt": (I35[e], I35["ridge+gbrt"]) for e in SECONDARY_ENS})
+    D = {k: _diff(a, b, years) for k, (a, b) in comps.items()}
+    ps = pd.Series({k: v["p_two_sided"] for k, v in D.items()}).fillna(1.0)
+    for k, v in holm(ps).items():
+        D[k]["p_holm"] = float(v)
+    rep["secondary_report_only"] = D
+    rep["levels_report_only"] = {"B24_ridge+gbrt": _period_stats(Ib["ridge+gbrt"], years),
+                                 "A16_ridge+gbrt": _period_stats(Ia["ridge+gbrt"], years),
+                                 **{f"F35_{e}": _period_stats(I35[e], years) for e in SECONDARY_ENS}}
+    mm = I_main.index.str[5:7]
+    rep["exdiv_months_report_only"] = {"months": list(EXDIV_MONTHS), "ic_exdiv_months": float(I_main[mm.isin(EXDIV_MONTHS)].mean()),
+                                       "ic_other_months": float(I_main[~mm.isin(EXDIV_MONTHS)].mean()),
+                                       "note": "기간 중 배당락 이동은 2023년 결산분부터(2024년 3~4월 이후). 연도별 값은 monthly_ic_main.csv"}
+    pd.DataFrame({"main": I_main, **{f"F35_{c}": I35[c] for c in I35.columns}, "B24": Ib["ridge+gbrt"], "A16": Ia["ridge+gbrt"]}).to_csv(out_dir / "monthly_ic_all.csv")
+    if div_years:
+        dt = dividend_timing(div_years); dt.to_csv(out_dir / "dividend_timing.csv.gz", index=False)
+        q4 = dt[dt["period_end"].dt.month == 12]
+        rep["dividend_timing_report_only"] = {"records": int(len(dt)), "dec_fy_q4_records": int(len(q4)),
+                                              "first_use_month_dist_dec_q4": q4["first_use_month"].str[5:7].value_counts().sort_index().to_dict(),
+                                              "by_quarter_month": dt["period_end"].dt.month.value_counts().sort_index().to_dict()}
+    rep["nlp_fusion"] = "S10-b: 2022~2025 공시 팩터 도착 후 S9 고정 규칙(149 Full, alpha 10)으로 별도 실행"
     (out_dir / "test_result.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
-    print(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    return rep
 
+
+def test():
+    """S10 전용: 최종 Test 한 번. 결과를 보고 설정을 바꾸지 않는다."""
+    from src.s4_build import W
+    if "--confirm-test-access" not in sys.argv or data_end() != pd.Timestamp("2026-01-01"):
+        raise SystemExit("S10에서만: TEAM08_DATA_END=2026-01-01 python -m src.test_runner test --confirm-test-access")
+    df = load(W() / "panel_F35.csv.gz")
+    rep = evaluate(df, (2022, 2023, 2024, 2025), Path("/home/claude/work/s10"), div_years=(2022, 2023, 2024))
+    print(json.dumps(rep, ensure_ascii=False, indent=1, default=str)[:6000])
+
+
+def dry_run():
+    """Test 자료 없이 실행 경로만 점검: 2021 이하 패널의 2018~2021을 +4년 옮긴 가짜 행으로 evaluate() 전체를 돌린다.
+    수치는 의미 없음(복사본). 오류·형식·산출물 확인용."""
+    from src.s4_build import W
+    assert data_end() == pd.Timestamp("2022-01-01")
+    df = load(W() / "panel_F35.csv.gz")
+    fake = df[df["date"] >= "2018-01"].copy()
+    fake["date"] = (pd.PeriodIndex(fake["date"], freq="M") + 48).astype(str)
+    df2 = pd.concat([df, fake], ignore_index=True)
+    rep = evaluate(df2, (2022, 2023, 2024, 2025), Path("/home/claude/work/s10_dryrun"), div_years=(2018, 2019, 2020))
+    print(json.dumps({k: v for k, v in rep.items() if k != "guard"}, ensure_ascii=False, indent=1, default=str)[:5000])
 
 if __name__ == "__main__":
-    {"rehearsal": rehearsal, "synthetic": synthetic, "test": test}[sys.argv[1]]()
+    {"rehearsal": rehearsal, "synthetic": synthetic, "test": test, "dry_run": dry_run}[sys.argv[1]]()
