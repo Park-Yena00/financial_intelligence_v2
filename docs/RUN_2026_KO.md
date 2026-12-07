@@ -118,3 +118,15 @@ python -m src.test_runner predict --year 2026 --confirm-extra-access
 - **"…를 하나만 찾아야 합니다"**: `TEAM08_RAW_DIR` 아래에 같은 이름 파일이 둘 이상이거나 없습니다. 중복 파일을 다른 폴더로 옮겨 주세요.
 - **"자료 끝 이후 행이 있습니다"**: `TEAM08_DATA_END`가 2026-07-01인지 확인해 주세요.
 - 중간 파일은 `TEAM08_WORK_DIR/s4/end_2026-07-01/`에 저장됩니다. 원자료를 바꿨다면 이 폴더를 지우고 다시 실행해 주세요.
+
+## 8. 동결 코드 해시 (커밋 914cb52, SHA256 앞 16자리)
+
+| 파일 | 해시 |
+|---|---|
+| `src/test_runner.py` | `084a1635b2dfe5bc` |
+| `src/s4_build.py` | `3961cb8514e023f4` |
+| `src/final_sets.py` | `749e9ffd91b0b43a` |
+| `src/data_loader.py` | `a51a3c25abbff145` |
+| `src/folds.py` | `64c99d993aadb5d4` |
+| `src/factors/dividend.py` | `ef18c0d0b3d4e394` |
+| `src/ingest/dataguide_build.py` | `68565efa3ca27f91` |
